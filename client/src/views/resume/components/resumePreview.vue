@@ -551,18 +551,23 @@ const stopTouch = (event: TouchEvent) => {
 };
 
 // .resume-content 容器样式
-const contentStyle = computed(() => ({
-  // 应用平移和缩放
-  transform: `translate(-50%, -50%) translate(${state.translateX}px, ${state.translateY}px) scale(${state.scale})`,
-  // 设置缩放中心为内容中心
-  transformOrigin: "center center",
-  // 拖拽时改变鼠标样式
-  cursor: state.dragging ? "grabbing" : "grab",
-  // 提升性能
-  willChange: "transform",
-  // 平滑过渡效果
-  transition: state.dragging ? "none" : "transform 0.2s ease",
-}));
+const contentStyle = computed(() => {
+  const tx = Math.round(state.translateX);
+  const ty = Math.round(state.translateY);
+  const scale = Number(state.scale.toFixed(3));
+  return {
+    // 应用平移和缩放(位移取整避免亚像素发虚)
+    transform: `translate(-50%, -50%) translate(${tx}px, ${ty}px) scale(${scale})`,
+    // 设置缩放中心为内容中心
+    transformOrigin: "center center",
+    // 拖拽时改变鼠标样式
+    cursor: state.dragging ? "grabbing" : "grab",
+    // 仅拖拽时启用 will-change,避免常驻合成层锁死 1x 位图导致放大模糊
+    willChange: state.dragging ? "transform" : "auto",
+    // 平滑过渡效果
+    transition: state.dragging ? "none" : "transform 0.2s ease",
+  };
+});
 
 
 
