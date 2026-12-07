@@ -51,15 +51,29 @@ export function getSessionUser(): SessionUser | null {
   }
 }
 
+/** 会话变更广播(登录/退出/令牌失效),供 useSessionUser 等 UI 层即时刷新角色 */
+export const SESSION_CHANGED_EVENT = "auth:session-changed";
+
+function notifySessionChanged(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
+  } catch {
+    /* worker 等无 window 环境静默 */
+  }
+}
+
 export function saveSession(token: string, user: SessionUser): void {
   safeSet(TOKEN_KEY, token);
   safeSet(USER_KEY, JSON.stringify(user));
   safeSet(SKIPPED_KEY, ""); // 登录即清除匿名标记
+  notifySessionChanged();
 }
 
 export function clearSession(): void {
   safeSet(TOKEN_KEY, "");
   safeSet(USER_KEY, "");
+  notifySessionChanged();
 }
 
 export function hasSession(): boolean {
