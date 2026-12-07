@@ -72,10 +72,29 @@
                 <span>启用知识库检索增强（RAG）</span>
                 <a-switch v-model:checked="agentConfig.enableRag" />
               </div>
-              <div class="inline-switch" style="margin-top: 12px;">
+              <div class="inline-switch word-count-row">
                 <span>简历正文字数控制</span>
-                <a-slider v-model:value="agentConfig.wordCount" :min="300" :max="2000" :step="50" style="flex: 1; margin-left: 16px;" />
-                <span style="min-width: 50px; text-align: right;">{{ agentConfig.wordCount }} 字</span>
+                <div class="word-count-control">
+                  <a-slider
+                    v-model:value="agentConfig.wordCount"
+                    :min="300"
+                    :max="2000"
+                    :step="50"
+                    class="word-count-slider"
+                  />
+                  <a-input-number
+                    :value="agentConfig.wordCount"
+                    :min="300"
+                    :max="2000"
+                    :step="50"
+                    :precision="0"
+                    size="small"
+                    addon-after="字"
+                    class="word-count-input"
+                    @update:value="handleWordCountInput"
+                    @blur="handleWordCountBlur"
+                  />
+                </div>
               </div>
             </div>
 
@@ -291,6 +310,29 @@ const generatedResult = ref<GeneratedResumeResponse | null>(null);
 
 // 生成策略直接落在简历档案上,随档案保存与切换
 const agentConfig = computed(() => resumeStore.agentConfig);
+
+const WORD_COUNT_MIN = 300;
+const WORD_COUNT_MAX = 2000;
+const WORD_COUNT_DEFAULT = 800;
+
+function handleWordCountInput(val: number | string | null) {
+  if (val === null || val === "") return;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return;
+  // 输入过程中在合法范围内即时联动滑块;越界值等失焦或回车时再钳制,避免键入多位数字被中途改写
+  if (num >= WORD_COUNT_MIN && num <= WORD_COUNT_MAX) {
+    agentConfig.value.wordCount = Math.round(num);
+  }
+}
+
+function handleWordCountBlur() {
+  const num = Number(agentConfig.value.wordCount);
+  if (!Number.isFinite(num)) {
+    agentConfig.value.wordCount = WORD_COUNT_DEFAULT;
+    return;
+  }
+  agentConfig.value.wordCount = Math.min(WORD_COUNT_MAX, Math.max(WORD_COUNT_MIN, Math.round(num)));
+}
 
 const templateOptions = computed(() =>
   templates.value.map((item) => ({
@@ -554,6 +596,28 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.word-count-row {
+  margin-top: 12px;
+}
+
+.word-count-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.word-count-slider {
+  flex: 1;
+  margin: 0 4px;
+}
+
+.word-count-input {
+  width: 112px;
+  flex-shrink: 0;
 }
 
 .section-title {
