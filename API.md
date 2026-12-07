@@ -258,13 +258,15 @@
     "provider": "llm",
     "templateId": "campus-concise",
     "templateName": "简约校招版",
-    "knowledgeHits": [{ "documentId": "...", "documentName": "...", "category": "...", "score": 0.83 }],
+    "knowledgeHits": [{ "documentId": "...", "documentName": "...", "category": "...", "score": 0.83, "snippet": "命中片段前 120 字…" }],
     "fallbackReason": ""
   }
 }
 ```
 
 `meta.provider` 为 `llm` 表示大模型生成成功；`local-fallback` 表示降级为模板拼装，此时 `fallbackReason` 给出原因（如超时、JSON 解析失败、未配置）。**降级也是 200**，客户端应据 `meta.provider` 提示用户。
+
+`meta.knowledgeHits` 按相关度降序，同一文档可能因多个分块命中而出现多次（`documentId` 不唯一）。`score` 的量纲随匹配算法不同（关键词匹配无上限，向量余弦为 0–1），仅用于同次结果内排序。`snippet`（可选，旧服务端不返回）为命中分块压缩空白后的前 120 字，超出以 `…` 结尾，纯文本。
 
 **错误**：`400 {"detail":"No prompt templates available"}` —— `data/prompt-templates.json` 缺失或为空。
 
@@ -792,6 +794,7 @@ interface GeneratedResumeData {
 
 interface KnowledgeHit {
   documentId: string; documentName: string; category: string; score: number;
+  snippet?: string | null;  // 命中分块前 120 字摘录
 }
 
 interface GeneratedResumeMeta {

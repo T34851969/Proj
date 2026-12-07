@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from typing import Any, List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 
 class PromptTemplate(BaseModel):
@@ -30,6 +30,14 @@ class KnowledgeBaseConfigUpdate(BaseModel):
     retrievalTopK: int = Field(..., ge=1, le=100)
     matchAlgorithm: Literal["token-overlap", "vector-cosine"]
     embeddingProvider: Literal["local"]
+
+    @model_validator(mode="after")
+    def _overlap_below_chunk_size(self) -> "KnowledgeBaseConfigUpdate":
+        # chunk_text() raises on overlap >= chunkSize; rejecting it here keeps a bad
+        # config from turning every RAG-enabled generation into a 500.
+        if self.chunkOverlap >= self.chunkSize:
+            raise ValueError("chunkOverlap must be less than chunkSize")
+        return self
 
 
 class KnowledgeDocument(BaseModel):
@@ -196,6 +204,8 @@ class KnowledgeHit(BaseModel):
     documentName: str
     category: str
     score: float
+    # Leading excerpt of the matched chunk (~120 chars) so users can see what was referenced
+    snippet: Optional[str] = None
 
 
 class GeneratedResumeMeta(BaseModel):
