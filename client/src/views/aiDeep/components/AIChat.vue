@@ -1,200 +1,434 @@
 <script setup lang="ts">
-import { ref, nextTick, reactive } from "vue"
-import { sendToQwenAIDialogue } from "../../../api/qwenAPI"
-import type { DialogueHistory, AIDialogue } from "../../../types/aiDialogue"
-import { safeMarked } from '@/utils/safeMarked';
-import { inject, type Ref } from "vue";
+import { ref, nextTick, computed, inject, type Ref } from "vue";
+import { message as antdMessage } from "ant-design-vue";
+import {
+  FileSearchOutlined,
+  AuditOutlined,
+  ReloadOutlined,
+  CopyOutlined,
+  SendOutlined,
+  StopOutlined,
+  CheckCircleOutlined,
+  ExclamationCircleOutlined,
+} from "@ant-design/icons-vue";
+import { sendToQwenAIDialogue } from "../../../api/qwenAPI";
+import type { DialogueHistory, AIDialogue } from "../../../types/aiDialogue";
+import { safeMarked } from "@/utils/safeMarked";
 
+interface ChatMessage extends AIDialogue {
+  isError?: boolean;
+}
 
 const jd = inject<Ref<string>>("jd", ref(""));
 const resumeProject = inject<Ref<string>>("resumeProject", ref(""));
 
 const chatHistoryRef = ref<HTMLElement>();
 const isLoading = ref(false);
-// 用户选择是经历扩展还是模拟面试 true 为经历扩展，false 为模拟面试
-const userChoose = ref<boolean>()
-// 输入框中的信息
-const message = ref<AIDialogue>({
-  role: "user",
-  content: ""
-})
-// 多轮聊天记录
-const messages = ref<DialogueHistory>([])
+// true 为经历深挖，false 为模拟面试，undefined 为未选择
+const userChoose = ref<boolean | undefined>(undefined);
+const inputText = ref("");
+const messages = ref<ChatMessage[]>([]);
+const end = ref(false);
+const interviewResult = ref("");
+const interviewResultScore = ref(0);
 
-//用户选择扩展还是模拟面试
-const choose = (isExtend: boolean) => {
-  userChoose.value = isExtend;
-  if (userChoose.value) {
-    // 经历扩展
-    messages.value.push({
-      role: "system",
-      content: "你是一个AI助手，请根据用户输入的岗位jd以及工作/项目经历进行深度优化，你的身份是一个简历优化师，你可以通过查看我的岗位jd和我的经历不断询问我问题，你是主导者，要主导本次对话，每轮对话都要根据我的简历主动提出问题等我回复你，然后你不断修改简历，然后帮我优化我的简历，如果简历有优化，请使用```resume   ```进行包裹！一行为一条内容"
-    });
-    message.value.role = "user";
-    message.value.content = `您好，请读取我的这段项目/工作经历以及岗位jd！${'```resume' + resumeProject.value + ' ```'}  ${'```岗位jd' + jd.value + ' ```'} `;
-    sendMessage();
-  } else {
-    // 模拟面试
-    messages.value.push({
-      role: "system",
-      content: "你是一个AI面试官，请根据用户输入的岗位jd以及工作/项目经历进行深度的项目拷打，你可以通过查看我的岗位jd和我的经历不断询问我问题，可以适当沿着项目延申询问或者深挖项目，可以追问我。你是主导者，要主导本次对话，不断向我进行面试提问，尽量一次只提问一个问题，然后用户回复后可以接着追问或者另外从另一个方面进行提问。"
-    });
-    message.value.role = "user";
-    message.value.content = `面试官，您好，请读取我的这段项目/工作经历以及岗位jd！${'```resume' + resumeProject.value + ' ```'}  ${'```岗位jd' + jd.value + ' ```'} `;
-    sendMessage();
-  }
-}
+// 用于支持「停止生成」与「重置对话」时丢弃在飞流回调
+let activeRequestId = 0;
 
+const hasStarted = computed(() => userChoose.value !== undefined && userChoose.value !== null);
+const visibleMessages = computed(() =>
+  messages.value
+    .map((msg, idx) => ({ msg, idx }))
+    .filter(({ msg }) => msg.role !== "system")
+);
+const canEndInterview = computed(
+  () => userChoose.value === false && visibleMessages.value.length >= 4 && !end.value
+);
+const canSend = computed(
+  () => Boolean(inputText.value.trim()) && hasStarted.value && !isLoading.value && !end.value
+);
 
-const formatMessage = (content: string) => {
-  // 过滤掉```resume  ```中的内容
-  content = content.replace(/```resume[\s\S]*?```/g, "");
-  content = content.replace(/```岗位jd[\s\S]*?```/g, "");
-  return safeMarked(content);
-};
-// 滚动到底部
+const buildApiHistory = (list: ChatMessage[]): DialogueHistory =>
+  list
+    .filter((m) => !m.isError)
+    .map((m) => ({ role: m.role, content: m.content }));
+
 const scrollToBottom = async () => {
   await nextTick();
   if (chatHistoryRef.value) {
     chatHistoryRef.value.scrollTop = chatHistoryRef.value.scrollHeight;
   }
 };
-// 是否结束面试
-const end = ref(false);
-// 发送信息给AI
-const sendMessage = async () => {
 
-  if (!message.value.content.trim() || isLoading.value || userChoose.value === undefined || userChoose.value === null) return;
+const formatMessage = (content: string) => {
+  const cleaned = content
+    .replace(/```resume[\s\S]*?```/g, "")
+    .replace(/```岗位jd[\s\S]*?```/g, "");
+  return safeMarked(cleaned);
+};
 
-  message.value.content = message.value.content.trim();
-  // 深拷贝
-  let newMessage = JSON.parse(JSON.stringify(message.value));
-  messages.value.push(newMessage);
-  message.value.content = "";
-  await scrollToBottom();
-  isLoading.value = true;
+const plainTextOf = (content: string) =>
+  content
+    .replace(/```resume[\s\S]*?```/g, "")
+    .replace(/```岗位jd[\s\S]*?```/g, "")
+    .trim();
+
+const copyMessage = async (content: string) => {
+  const text = plainTextOf(content);
+  if (!text) return;
   try {
-    await sendToQwenAIDialogue(messages.value, (responseText, isComplete) => {
-      if (messages.value[messages.value.length - 1].role === 'user') {
-        messages.value.push({ role: 'assistant', content: responseText });
+    await navigator.clipboard.writeText(text);
+    antdMessage.success("已复制到剪贴板");
+  } catch {
+    antdMessage.warning("复制失败，请手动选中复制");
+  }
+};
+
+const runDialogueRequest = async () => {
+  const requestId = ++activeRequestId;
+  isLoading.value = true;
+  const payload = buildApiHistory(messages.value);
+
+  try {
+    await sendToQwenAIDialogue(payload, (responseText, isComplete, error) => {
+      if (requestId !== activeRequestId) return;
+
+      const last = messages.value[messages.value.length - 1];
+      if (!last || last.role !== "assistant") {
+        messages.value.push({
+          role: "assistant",
+          content: responseText,
+          isError: Boolean(error),
+        });
       } else {
-        messages.value[messages.value.length - 1].content = responseText;
+        last.content = responseText;
+        if (error) last.isError = true;
       }
-      // 如果是结尾，就输出```resume ```中ai优化后的内容到左侧输入框中
-      if (isComplete) {
-        let aiEnhanceText = messages.value[messages.value.length - 1].content;
-        // 提取AI生成的 ```resume ... ``` 内的内容，填入用户右侧输入框中
-        const match = aiEnhanceText.match(/```resume\s*([\s\S]*?)```/) ||
-          aiEnhanceText.match(/```([\s\S]*?)```/);
-        if (match) {
-          aiEnhanceText = match[1].trim();
-          resumeProject.value = aiEnhanceText;
-          // 替换掉ai回复中的```resumt  ```信息
-          messages.value[messages.value.length - 1].content = messages.value[messages.value.length - 1].content.replace(/```resume[\s\S]*?```/g, "`已自动填充进右侧输入框`");
+
+      if (isComplete && !error) {
+        const currentLast = messages.value[messages.value.length - 1];
+        if (currentLast && currentLast.role === "assistant") {
+          const match =
+            currentLast.content.match(/```resume\s*([\s\S]*?)```/) ||
+            (userChoose.value ? currentLast.content.match(/```([\s\S]*?)```/) : null);
+          if (match) {
+            resumeProject.value = match[1].trim();
+            currentLast.content = currentLast.content.replace(
+              /```resume[\s\S]*?```/g,
+              "`已自动回填到右侧「当前经历」`"
+            );
+          }
         }
       }
       scrollToBottom();
     });
-  } catch (error) {
-    console.error("AI 处理失败:", error);
-    messages.value.push({ role: "assistant", content: "AI 处理失败，请稍后再试。" });
+  } catch (err) {
+    if (requestId !== activeRequestId) return;
+    console.error("AI 处理失败:", err);
+    messages.value.push({
+      role: "assistant",
+      content: "AI 处理失败，请检查服务端连接或模型配置后重试。",
+      isError: true,
+    });
   } finally {
-    isLoading.value = false;
+    if (requestId === activeRequestId) {
+      isLoading.value = false;
+      scrollToBottom();
+    }
   }
-}
-const interviewResult = ref("");
-const interviewResultScore = ref(0);
-// 结束面试，获取面试结果
+};
+
+// 选择「经历深挖」或「模拟面试」
+const choose = async (isExtend: boolean) => {
+  if (isLoading.value) return;
+  userChoose.value = isExtend;
+  messages.value = [];
+  end.value = false;
+  interviewResult.value = "";
+  interviewResultScore.value = 0;
+
+  if (isExtend) {
+    messages.value.push({
+      role: "system",
+      content:
+        "你是一个AI助手，请根据用户输入的岗位jd以及工作/项目经历进行深度优化，你的身份是一个简历优化师，你可以通过查看我的岗位jd和我的经历不断询问我问题，你是主导者，要主导本次对话，每轮对话都要根据我的简历主动提出问题等我回复你，然后你不断修改简历，然后帮我优化我的简历，如果简历有优化，请使用```resume   ```进行包裹！一行为一条内容",
+    });
+    messages.value.push({
+      role: "user",
+      content: `您好，请读取我的这段项目/工作经历以及岗位jd！${"```resume" + resumeProject.value + " ```"}  ${"```岗位jd" + jd.value + " ```"}`,
+    });
+  } else {
+    messages.value.push({
+      role: "system",
+      content:
+        "你是一个AI面试官，请根据用户输入的岗位jd以及工作/项目经历进行深度的项目拷打，你可以通过查看我的岗位jd和我的经历不断询问我问题，可以适当沿着项目延申询问或者深挖项目，可以追问我。你是主导者，要主导本次对话，不断向我进行面试提问，尽量一次只提问一个问题，然后用户回复后可以接着追问或者另外从另一个方面进行提问。",
+    });
+    messages.value.push({
+      role: "user",
+      content: `面试官，您好，请读取我的这段项目/工作经历以及岗位jd！${"```resume" + resumeProject.value + " ```"}  ${"```岗位jd" + jd.value + " ```"}`,
+    });
+  }
+
+  await scrollToBottom();
+  await runDialogueRequest();
+};
+
+const sendMessage = async () => {
+  const text = inputText.value.trim();
+  if (!text || !canSend.value) return;
+  messages.value.push({ role: "user", content: text });
+  inputText.value = "";
+  await scrollToBottom();
+  await runDialogueRequest();
+};
+
+const handleInputKeydown = (e: KeyboardEvent) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendMessage();
+  }
+};
+
+// 停止当前流式输出
+const stopGenerating = () => {
+  activeRequestId++;
+  isLoading.value = false;
+  const last = messages.value[messages.value.length - 1];
+  if (last && last.role === "assistant" && !last.content.trim()) {
+    messages.value.pop();
+  }
+};
+
+// 失败消息一键重试
+const retryLast = async () => {
+  if (isLoading.value) return;
+  const last = messages.value[messages.value.length - 1];
+  if (last && last.isError) {
+    messages.value.pop();
+  }
+  await runDialogueRequest();
+};
+
+// 结束面试并获取评分
 const endInterview = async () => {
+  if (isLoading.value) return;
   end.value = true;
-  // 拷贝数组
-  let newMessages = reactive(messages.value.map(item => ({
-    ...item,  // 浅拷贝对象
-  })));
-  newMessages.push({ role: "user", content: "好的，结束面试了，满分100分的话给我一个客观的分数用```分数```包裹，例如```40```，另外你帮我总结一下我的面试情况，告诉我将来哪些地方可以加强，以及我在面试中的优点和不足的地方。你返回的内容不要出现markdown语法，直接换行序号分点就行。" });
+  const requestId = ++activeRequestId;
   isLoading.value = true;
+
+  const evalMessages: DialogueHistory = [
+    ...buildApiHistory(messages.value),
+    {
+      role: "user",
+      content:
+        "好的，结束面试了，满分100分的话给我一个客观的分数用```分数```包裹，例如```40```，另外你帮我总结一下我的面试情况，告诉我将来哪些地方可以加强，以及我在面试中的优点和不足的地方。你返回的内容不要出现markdown语法，直接换行序号分点就行。",
+    },
+  ];
+
   try {
-    await sendToQwenAIDialogue(newMessages, (responseText) => {
-      //提取并且过滤掉```分数 ```包裹的内容，为分数
-      const match = responseText.match(/```\s*([\s\S]*?)```/);
-      if (match) {
-        interviewResultScore.value = parseInt(match[1].trim());
-        responseText = responseText.replace(/```[\s\S]*?```/g, "");
+    await sendToQwenAIDialogue(evalMessages, (responseText, _isComplete, error) => {
+      if (requestId !== activeRequestId) return;
+      if (error) {
+        interviewResult.value = responseText;
+        return;
       }
-      interviewResult.value = responseText;
+      let body = responseText;
+      const match = body.match(/```\s*([\s\S]*?)```/);
+      if (match) {
+        const parsed = parseInt(match[1].trim(), 10);
+        if (!Number.isNaN(parsed)) interviewResultScore.value = parsed;
+        body = body.replace(/```[\s\S]*?```/g, "");
+      }
+      interviewResult.value = body;
       scrollToBottom();
     });
-  } catch (error) {
-    console.error("AI 处理失败:", error);
-    messages.value.push({ role: "assistant", content: "AI 处理失败，请稍后再试。" });
+  } catch (err) {
+    if (requestId !== activeRequestId) return;
+    console.error("AI 评估失败:", err);
+    interviewResult.value = "面试评估生成失败，请稍后重试。";
   } finally {
-    isLoading.value = false;
+    if (requestId === activeRequestId) {
+      isLoading.value = false;
+      scrollToBottom();
+    }
   }
-}
+};
 
-//重新开始面试
+// 重置对话（随时可重开或切换模式）
 const restart = () => {
+  activeRequestId++;
+  isLoading.value = false;
   messages.value = [];
   end.value = false;
   interviewResult.value = "";
   interviewResultScore.value = 0;
   userChoose.value = undefined;
-  message.value.content = "";
+  inputText.value = "";
 };
 </script>
 
 <template>
   <div class="chat-container">
+    <!-- 顶部轻工具栏 -->
+    <div class="chat-toolbar">
+      <div class="toolbar-left">
+        <span class="toolbar-title">AI 深度交流</span>
+        <a-tag v-if="hasStarted" color="blue" class="mode-tag">
+          {{ userChoose ? "经历深挖" : "模拟面试" }}
+        </a-tag>
+      </div>
+      <div class="toolbar-right">
+        <a-button
+          v-if="canEndInterview"
+          type="primary"
+          size="small"
+          :disabled="isLoading"
+          @click="endInterview"
+        >
+          <template #icon><check-circle-outlined /></template>
+          结束并评分
+        </a-button>
+        <a-popconfirm
+          v-if="hasStarted"
+          title="确定清空当前对话并重新选择模式吗？"
+          ok-text="重置"
+          cancel-text="取消"
+          @confirm="restart"
+        >
+          <a-button size="small">
+            <template #icon><reload-outlined /></template>
+            重置对话
+          </a-button>
+        </a-popconfirm>
+      </div>
+    </div>
+
+    <!-- 聊天内容区 -->
     <div class="chat-history" ref="chatHistoryRef">
-      <a-alert show-icon message="填写岗位 JD 与一段经历后,选择「经历深挖」或「模拟面试」开始。" type="info" />
-      <!-- 让用户选择是经历扩展还是模拟面试 -->
-      <a-space wrap class="button-group" v-if="userChoose === undefined || userChoose === null" id="ai-choose-content">
-        <a-button type="primary" @click="choose(true)">经历深挖</a-button>
-        <a-button type="primary" @click="choose(false)"> 模拟面试</a-button>
-      </a-space>
-      <div v-else style="text-align: center;"><a-tag color="green">{{ userChoose ? '经历深挖' : '模拟面试' }}</a-tag></div>
-      <div v-for="(msg, index) in messages" :key="index" class="message-item" :class="msg.role">
-        <div class="message-content">
-          <div class="message-text" v-html="formatMessage(msg.content)"></div>
+      <!-- 未开始：空状态模式选择卡片 -->
+      <div v-if="!hasStarted" class="empty-stage" id="ai-choose-content">
+        <div class="empty-header">
+          <h3>选择交流模式开始</h3>
+          <p>先在右侧填写岗位 JD 与一段项目/工作经历（也可直接开始对话）</p>
+        </div>
+        <div class="mode-cards">
+          <button type="button" class="mode-card" @click="choose(true)">
+            <div class="mode-card-icon">
+              <file-search-outlined />
+            </div>
+            <div class="mode-card-body">
+              <div class="mode-card-title">经历深挖与润色</div>
+              <div class="mode-card-desc">AI 逐轮追问项目细节，挖掘量化成果并自动回填右侧经历</div>
+            </div>
+          </button>
+          <button type="button" class="mode-card" @click="choose(false)">
+            <div class="mode-card-icon">
+              <audit-outlined />
+            </div>
+            <div class="mode-card-body">
+              <div class="mode-card-title">针对 JD 模拟面试</div>
+              <div class="mode-card-desc">AI 扮演面试官逐题深挖拷打，结束可生成百分制评估报告</div>
+            </div>
+          </button>
         </div>
       </div>
-      <!-- 如果用户选择了模拟面试，则显示结束面试，然后获取面试结果 -->
-      <div v-show="!userChoose && messages.length > 5 && !end" style="text-align: center;">
-        <a-button type="primary" @click="endInterview()" :disabled="isLoading">结束面试</a-button>
-      </div>
 
-      <div v-if="end" class="interview-result">
-        <a-badge-ribbon :text="'AI评分：' + interviewResultScore + '分'"
-          :color="interviewResultScore >= 60 ? 'green' : 'red'">
-          <a-card title="AI评估面试结果" size="small" class="result-card">
-            <div class="message-text result-content" v-html="safeMarked(interviewResult)"></div>
-          </a-card>
-        </a-badge-ribbon>
-      </div>
+      <!-- 对话消息列表 -->
+      <template v-else>
+        <div
+          v-for="{ msg, idx } in visibleMessages"
+          :key="idx"
+          class="message-item"
+          :class="[msg.role, { 'is-error': msg.isError }]"
+        >
+          <div class="message-content">
+            <template v-if="msg.isError">
+              <div class="error-bubble">
+                <exclamation-circle-outlined class="error-icon" />
+                <div class="error-body">
+                  <div class="error-text">{{ msg.content }}</div>
+                  <div class="error-actions">
+                    <a-button size="small" type="primary" ghost :disabled="isLoading" @click="retryLast">
+                      重试
+                    </a-button>
+                  </div>
+                </div>
+              </div>
+            </template>
+            <template v-else>
+              <div class="message-text" v-html="formatMessage(msg.content)"></div>
+              <div v-if="msg.role === 'assistant' && !isLoading" class="message-actions">
+                <button type="button" class="msg-action-btn" @click="copyMessage(msg.content)">
+                  <copy-outlined />
+                  <span>复制</span>
+                </button>
+              </div>
+            </template>
+          </div>
+        </div>
 
-      <div v-if="end" style="text-align: center;">
-        <a-button type="primary" @click="restart()" :disabled="isLoading">重新开始</a-button>
-      </div>
+        <!-- 等待首字时的思考指示 -->
+        <div
+          v-if="isLoading && (!visibleMessages.length || visibleMessages[visibleMessages.length - 1].msg.role === 'user')"
+          class="message-item assistant"
+        >
+          <div class="message-content">
+            <div class="typing-indicator">
+              <span></span>
+              <span></span>
+              <span></span>
+            </div>
+          </div>
+        </div>
 
+        <!-- 面试评估结果 -->
+        <div v-if="end" class="interview-result">
+          <a-badge-ribbon
+            :text="'AI评分：' + interviewResultScore + '分'"
+            :color="interviewResultScore >= 60 ? 'green' : 'red'"
+          >
+            <a-card title="AI 评估面试结果" size="small" class="result-card">
+              <div class="message-text result-content" v-html="safeMarked(interviewResult)"></div>
+            </a-card>
+          </a-badge-ribbon>
+          <div style="margin-top: 14px;">
+            <a-button type="primary" :disabled="isLoading" @click="restart">重新开始</a-button>
+          </div>
+        </div>
+      </template>
     </div>
 
-    <!-- 输入区域 -->
-    <div v-if="userChoose === undefined || userChoose === null" style="text-align: center;">
-      <p style="color: red;">请先在上方按钮中选择"经历深挖"或者"模拟面试"！</p>
-    </div>
+    <!-- 底部输入区 -->
     <div class="chat-input" id="ai-chat-content">
-
-      <a-textarea v-model:value="message.content" :rows="3" placeholder="输入消息，Enter 发送..." :disabled="isLoading || end"
-        @keydown.enter.prevent="sendMessage" />
+      <a-textarea
+        v-model:value="inputText"
+        :auto-size="{ minRows: 2, maxRows: 5 }"
+        :placeholder="hasStarted ? '输入回复，Enter 发送，Shift + Enter 换行...' : '请先在上方选择交流模式...'"
+        :disabled="!hasStarted || isLoading || end"
+        class="chat-textarea"
+        @keydown="handleInputKeydown"
+      />
       <div class="send-button">
-        <a-button type="primary" :loading="isLoading" @click="sendMessage"
-          :disabled="!message.content.trim() || userChoose === undefined || userChoose === null || end">
-          发 送
+        <a-button
+          v-if="isLoading"
+          danger
+          type="primary"
+          class="action-btn"
+          @click="stopGenerating"
+        >
+          <template #icon><stop-outlined /></template>
+          停止
         </a-button>
-        <!-- TODO -->
-        <!-- <a-button type="primary" :loading="isLoading" :disabled="(messages.length < 3)">
-          AI帮答
-        </a-button> -->
+        <a-button
+          v-else
+          type="primary"
+          class="action-btn"
+          :disabled="!canSend"
+          @click="sendMessage"
+        >
+          <template #icon><send-outlined /></template>
+          发送
+        </a-button>
       </div>
     </div>
   </div>
@@ -205,31 +439,144 @@ const restart = () => {
   height: 100%;
   display: flex;
   flex-direction: column;
-  border-radius: 12px;
+  border-radius: 14px;
   overflow: hidden;
+  background: var(--chat-bg);
 }
 
+/* 顶部轻工具栏 */
+.chat-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--bg-card-color);
+  border-bottom: 1px solid var(--chat-border);
+  flex-shrink: 0;
+}
+
+.toolbar-left,
+.toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.toolbar-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.mode-tag {
+  margin: 0;
+}
+
+/* 消息滚动区 */
 .chat-history {
   flex: 1;
   overflow-y: auto;
   padding: 20px;
   display: flex;
   flex-direction: column;
+  gap: 14px;
+}
+
+/* 空状态模式选择卡片 */
+.empty-stage {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 20px;
+  padding: 16px 8px;
 }
 
-.button-group {
+.empty-header {
+  text-align: center;
+}
+
+.empty-header h3 {
+  margin: 0 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.empty-header p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.mode-cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  width: 100%;
+  max-width: 560px;
+}
+
+.mode-card {
   display: flex;
-  gap: 8px;
-  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--bg-card-color);
+  border: 1px solid var(--border-color);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+.mode-card:hover {
+  border-color: var(--primary-color);
+  box-shadow: 0 8px 24px var(--shadow-color);
+  transform: translateY(-2px);
+}
+
+.mode-card:active {
+  transform: translateY(0);
+}
+
+.mode-card-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  font-size: 18px;
+  color: var(--primary-color);
+  background: rgba(81, 120, 156, 0.12);
 }
 
+.mode-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mode-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.mode-card-desc {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+/* 消息气泡 */
 .message-item {
   display: flex;
-  gap: 12px;
   max-width: 85%;
-  margin: 8px 0;
 }
 
 .message-item.assistant {
@@ -242,9 +589,8 @@ const restart = () => {
 
 .message-content {
   padding: 12px 16px;
-  border-radius: 12px;
-  position: relative;
-  min-width: 60px;
+  border-radius: 14px;
+  min-width: 56px;
   max-width: 100%;
   overflow-wrap: break-word;
 }
@@ -254,32 +600,41 @@ const restart = () => {
   border-bottom-left-radius: 4px;
   color: var(--text-color);
   border: 1px solid var(--chat-border);
-}
-
-.system {
-  display: none;
+  box-shadow: 0 2px 8px var(--chat-bubble-shadow);
 }
 
 .user .message-content {
-  background: var(--color-4);
-  color: white;
+  background: var(--primary-color);
+  color: #ffffff;
   border-bottom-right-radius: 4px;
+  box-shadow: 0 4px 14px rgba(45, 91, 255, 0.18);
+}
+
+.user .message-text,
+.user .message-text :deep(p),
+.user .message-text :deep(li) {
+  color: #ffffff;
 }
 
 .message-text {
+  font-size: 14px;
+  line-height: 1.65;
   word-break: break-word;
   max-width: 100%;
 }
 
 .message-text :deep(p) {
-  margin: 0 !important;
-  margin-block-end: 0 !important;
+  margin: 0 0 8px;
+}
+
+.message-text :deep(p:last-child) {
+  margin-bottom: 0;
 }
 
 .message-text :deep(pre) {
   background: var(--bg-color);
-  padding: 12px;
-  border-radius: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
   overflow-x: auto;
   margin: 8px 0;
   border: 1px solid var(--chat-border);
@@ -290,64 +645,154 @@ const restart = () => {
 
 .message-text :deep(code) {
   background: var(--bg-color);
-  padding: 2px 4px;
+  padding: 2px 5px;
   border-radius: 4px;
-  word-break: break-all;
-  white-space: pre-wrap;
+  font-size: 13px;
 }
 
-.chat-input {
-  padding: 12px 10px 12px 0px;
-  background: var(--chat-input-bg);
-  border-top: 1px solid var(--chat-border);
+.user .message-text :deep(code) {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+/* 消息微操作 */
+.message-actions {
   display: flex;
-  gap: 12px;
-  align-items: flex-start;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--chat-border);
 }
 
+.msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.msg-action-btn:hover {
+  color: var(--primary-color);
+  background: rgba(81, 120, 156, 0.1);
+}
+
+/* 错误提示气泡 */
+.message-item.is-error .message-content {
+  background: rgba(255, 77, 79, 0.08);
+  border-color: rgba(255, 77, 79, 0.35);
+}
+
+.error-bubble {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.error-icon {
+  color: #ff4d4f;
+  font-size: 16px;
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.error-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.error-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-color);
+}
+
+.error-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* 思考指示器 */
 .typing-indicator {
   display: flex;
-  gap: 4px;
-  padding: 8px;
+  gap: 5px;
+  padding: 4px 2px;
   align-items: center;
-  min-width: 40px;
 }
 
 .typing-indicator span {
   display: inline-block;
   width: 6px;
   height: 6px;
-  background: var(--color-4);
-  opacity: 0.8;
+  background: var(--primary-color);
+  opacity: 0.75;
   border-radius: 50%;
   animation: typing 1s infinite ease-in-out;
 }
 
-.typing-indicator span:nth-child(1) {
-  animation-delay: 0.2s;
-}
-
-.typing-indicator span:nth-child(2) {
-  animation-delay: 0.4s;
-}
-
-.typing-indicator span:nth-child(3) {
-  animation-delay: 0.6s;
-}
+.typing-indicator span:nth-child(1) { animation-delay: 0.15s; }
+.typing-indicator span:nth-child(2) { animation-delay: 0.3s; }
+.typing-indicator span:nth-child(3) { animation-delay: 0.45s; }
 
 @keyframes typing {
-
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-
-  50% {
-    transform: translateY(-6px);
-  }
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
 }
 
-/* 自定义滚动条样式 */
+/* 底部输入区 */
+.chat-input {
+  padding: 12px 16px;
+  background: var(--bg-card-color);
+  border-top: 1px solid var(--chat-border);
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.chat-textarea {
+  flex: 1;
+  border-radius: 10px;
+}
+
+.send-button {
+  flex-shrink: 0;
+}
+
+.action-btn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 10px;
+  font-weight: 500;
+}
+
+/* 面试评估卡片 */
+.interview-result {
+  text-align: center;
+  width: 100%;
+  padding: 12px 0;
+}
+
+.result-card {
+  background: var(--chat-ai-bubble);
+  border: 1px solid var(--chat-border);
+  border-radius: 12px;
+}
+
+.result-content {
+  text-align: left;
+  padding: 8px;
+  color: var(--text-color);
+}
+
+/* 滚动条 */
 .chat-history::-webkit-scrollbar {
   width: 6px;
 }
@@ -361,158 +806,27 @@ const restart = () => {
   border-radius: 3px;
 }
 
-.chat-history::-webkit-scrollbar-thumb:hover {
-  background: var(--color-6);
-}
-
-/* 输入框样式优化 */
-:deep(.ant-input) {
-  background: var(--chat-input-bg);
-  border-color: var(--chat-border);
-  color: var(--chat-input-text);
-  min-height: 24px !important;
-  max-height: 120px !important;
-  height: auto !important;
-  resize: none;
-  border-radius: 8px;
-  line-height: 1.5;
-  padding: 8px 12px;
-  transition: all 0.3s ease;
-}
-
-:deep(.ant-input:hover:not(:disabled)) {
-  border-color: var(--color-4);
-}
-
-:deep(.ant-input:focus) {
-  border-color: var(--color-4);
-  box-shadow: 0 0 0 2px rgba(94, 33, 224, 0.1);
-}
-
-:deep(.ant-input:disabled) {
-  background: var(--chat-input-bg);
-  opacity: 0.7;
-  color: var(--color-6);
-  cursor: not-allowed;
-}
-
-:deep(.ant-input::placeholder) {
-  color: var(--chat-placeholder);
-}
-
-/* 按钮禁用状态优化 */
-:deep(.ant-btn:disabled) {
-  background-color: var(--color-6) !important;
-  border-color: var(--color-6) !important;
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-:deep(.ant-btn) {
-  height: 38px;
-  padding: 0 16px;
-  margin-top: 1px;
-  background-color: var(--color-4) !important;
-  border-color: var(--color-4) !important;
-}
-
-:deep(.ant-btn:hover) {
-  background-color: var(--color-5) !important;
-  border-color: var(--color-5) !important;
-}
-
-:deep(.ant-btn:active) {
-  background-color: var(--color-3) !important;
-  border-color: var(--color-3) !important;
-}
-
-.send-button {
-  display: flex;
-  flex-direction: column;
-}
-
-.interview-result {
-  text-align: center;
-  width: 100%;
-  padding: 20px 0;
-}
-
-.result-card {
-  background: var(--chat-ai-bubble);
-  border: 1px solid var(--chat-border);
-  border-radius: 12px;
-}
-
-.result-content {
-  text-align: left;
-  padding: 10px;
-  color: var(--text-color);
-}
-
-.result-content :deep(p) {
-  margin: 8px 0 !important;
-  line-height: 1.6;
-}
-
-.result-content :deep(ol),
-.result-content :deep(ul) {
-  margin: 8px 0;
-  padding-left: 20px;
-}
-
-.result-content :deep(li) {
-  margin: 4px 0;
-  line-height: 1.6;
-}
-
-:deep(.ant-card-head) {
-  border-bottom-color: var(--chat-border);
-  min-height: 40px;
-}
-
-:deep(.ant-card-head-title) {
-  padding: 8px 0;
-  color: var(--text-color);
-}
-
-:deep(.ant-ribbon-text) {
-  padding: 4px 8px;
-  font-size: 14px;
-}
-
 @media (max-width: 768px) {
   .chat-container {
-    min-height: 560px;
+    min-height: 540px;
     border-radius: 0;
   }
 
   .chat-history {
     padding: 14px;
-    gap: 14px;
+    gap: 12px;
+  }
+
+  .mode-cards {
+    grid-template-columns: 1fr;
   }
 
   .message-item {
     max-width: 94%;
   }
 
-  .message-content {
-    padding: 10px 12px;
-  }
-
   .chat-input {
-    flex-direction: column;
-    gap: 10px;
-    padding: 12px;
-  }
-
-  .send-button,
-  .send-button :deep(.ant-btn) {
-    width: 100%;
-  }
-
-  :deep(.ant-input) {
-    min-height: 96px !important;
-    max-height: 160px !important;
+    padding: 10px 12px;
   }
 }
 </style>
