@@ -503,11 +503,14 @@ const editorWidth = computed(() =>
 .tm-editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 20px;
-  max-height: 72vh;
+  /* 固定高度 + 子项 min-height:0:表单与预览各自滚动,不撑破弹窗、不压住底部按钮 */
+  height: min(68vh, 760px);
 }
 
 .tm-form {
+  min-height: 0;
   overflow-y: auto;
   padding-right: 8px;
 }
@@ -588,6 +591,8 @@ const editorWidth = computed(() =>
 }
 
 .tm-preview-stage {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   border-radius: 8px;
   border: 1px solid var(--border-color);
@@ -597,7 +602,12 @@ const editorWidth = computed(() =>
 @media (max-width: 768px) {
   .tm-editor {
     grid-template-columns: 1fr;
-    max-height: none;
+    grid-template-rows: auto;
+    height: auto;
+  }
+
+  .tm-form {
+    overflow: visible;
   }
 
   .tm-preview {
