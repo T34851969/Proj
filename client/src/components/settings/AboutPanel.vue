@@ -33,7 +33,7 @@ import { useIsMobile } from '../../composables/useIsMobile';
 const router = useRouter();
 const { isMobile } = useIsMobile();
 
-const appVersion = '1.0.4';
+const appVersion = '1.2.0';
 const runtimeLabel = computed(() => {
   if (isTauriEnv()) return isMobile.value ? 'Android 客户端' : '桌面客户端';
   return 'Web 浏览器';
