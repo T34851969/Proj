@@ -4,7 +4,7 @@
       <div class="admin-header">
         <div>
           <h1>运营后台</h1>
-          <p>用户管理、使用统计与审计日志;仅运营者账号可见。</p>
+          <p>用户管理、模板上新、使用统计与审计日志;仅运营者账号可见。</p>
         </div>
         <a-button @click="openChangeMyPassword">修改我的密码</a-button>
       </div>
@@ -79,6 +79,10 @@
 
         <a-tab-pane key="model" tab="模型服务">
           <ModelConfigPanel />
+        </a-tab-pane>
+
+        <a-tab-pane key="templates" tab="模板管理">
+          <TemplateManagerPanel />
         </a-tab-pane>
 
         <a-tab-pane key="users" tab="用户管理">
@@ -180,6 +184,7 @@ import {
   type AdminUser
 } from '../../api/agentAPI';
 import ModelConfigPanel from '../agent/components/ModelConfigPanel.vue';
+import TemplateManagerPanel from './components/TemplateManagerPanel.vue';
 
 const activeTab = ref('overview');
 const stats = ref<AdminStats | null>(null);
@@ -305,13 +310,17 @@ const EVENT_LABELS: Record<string, string> = {
   user_disabled: '禁用用户',
   user_enabled: '启用用户',
   password_reset: '重置密码',
-  password_change: '修改密码'
+  password_change: '修改密码',
+  template_create: '新建模板',
+  template_update: '编辑模板',
+  template_delete: '删除模板'
 };
 
 const eventLabel = (type: string) => EVENT_LABELS[type] ?? type;
 
 const eventColor = (type: string) => {
   if (type === 'user_disabled' || type === 'password_reset' || type === 'llm_config_update' || type === 'llm_config_reset') return 'volcano';
+  if (type.startsWith('template_')) return 'purple';
   if (type === 'generate' || type === 'chat') return 'processing';
   return 'default';
 };
