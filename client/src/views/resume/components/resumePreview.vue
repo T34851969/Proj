@@ -62,14 +62,15 @@
   >
     <div class="resume-content" :style="contentStyle">
       <!-- 动态渲染当前选中的模板组件 -->
-      <component :is="currentComponent" :colorShades="colorShades" />
+      <component :is="currentComponent" :colorShades="colorShades" v-bind="currentExtraProps" />
     </div>
   </div>
 </template>
 
 <script lang="ts" setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch, defineAsyncComponent, type ComponentOptions } from "vue";
+import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick } from "vue";
 import { getTemplates } from "../../../utils/getTemplates";
+import { loadTemplateComponent, resolveTemplateComponent, templateExtraProps } from "../../../template/registry";
 import type { Template } from "../../../types/template";
 import { useResumeStore } from "../../../store";
 import { generateColorShades } from "../../../utils/colorUtils";
@@ -123,13 +124,17 @@ const padding_top_bottom = computed({
 // 生成的色阶对象
 const colorShades = computed(() => generateColorShades(resumeSetting.value.themeColor1));
 
-// 多模板切换部分功能
-// 动态导入所有模板组件
-const templateModules = import.meta.glob('../../../template/**/index.vue');
+// 多模板切换部分功能(内置 Vue 组件 / 云端 schema 模板统一经 registry 解析)
 // 模板列表
 const templates = ref<Template[]>([]);
-// 当前渲染的组件
-const currentComponent = ref();
+
+// 实际渲染的模板:当前 ID 在列表中找不到时(如离线且该云端模板未缓存)临时用第一套渲染,
+// 但不改写用户保存的 currentTemplate,恢复联网后自动回到原选择
+const activeTemplate = computed<Template | null>(() =>
+  templates.value.find(t => t.id === currentTemplate.value) ?? templates.value[0] ?? null
+);
+const currentComponent = computed(() => resolveTemplateComponent(activeTemplate.value));
+const currentExtraProps = computed(() => templateExtraProps(activeTemplate.value));
 
 onMounted(async () => {
   try {
@@ -138,47 +143,21 @@ onMounted(async () => {
       console.error('模板列表为空，请检查 public/templates.json');
       return;
     }
-    // 如果有已选中的模板，则恢复；否则默认选中第一个
-    if (!currentTemplate.value || !templates.value.some(t => t.id === currentTemplate.value)) {
+    // 首次使用(未选过模板)默认选中第一个;已有选择一律保留
+    if (!currentTemplate.value) {
       currentTemplate.value = templates.value[0].id;
     }
-    loadCurrentTemplate();
   } catch (error) {
     console.error('获取模板列表失败:', error);
   }
 });
 
-// 监听当前简历模板的变化，以加载对应的组件
-watch(currentTemplate, (newId) => {
-  handleTemplateChange(newId);
-});
-
-// 处理模板切换
-const handleTemplateChange = (id: String | null) => {
+// 处理模板切换(设置弹窗下拉)
+const handleTemplateChange = (id: string | null) => {
   if (!id) return;
   const selectedTemplate = templates.value.find(t => t.id === id);
   if (selectedTemplate) {
     currentTemplate.value = selectedTemplate.id;
-    loadCurrentTemplate();
-  }
-};
-
-// 加载当前选中的模板组件
-const loadCurrentTemplate = () => {
-  const selectedTemplate = templates.value.find(t => t.id === currentTemplate.value);
-  if (selectedTemplate?.folderPath) {
-    const folderName = selectedTemplate.folderPath;
-    if (!folderName) {
-      console.error('模板路径错误:', selectedTemplate.folderPath);
-      return;
-    }
-    const importPath = `../../../template/${folderName}/index.vue`;
-    const importFunc = templateModules[importPath];
-    if (importFunc) {
-      currentComponent.value = defineAsyncComponent(() => importFunc() as Promise<typeof import('*.vue')['default']>);
-    } else {
-      console.error(`未找到路径为 ${importPath} 的组件`);
-    }
   }
 };
 
@@ -258,15 +237,14 @@ const inlineCssVariables = (element: HTMLElement) => {
 const exportingPdf = ref(false);
 const exportToPDF = async () => {
   if (exportingPdf.value) return;
-  const selectedTemplate = templates.value.find(t => t.id === currentTemplate.value);
-  if (!selectedTemplate?.folderPath) {
+  const selectedTemplate = activeTemplate.value;
+  if (!selectedTemplate) {
     message.error('未选择有效模板，无法导出');
     return;
   }
-  const importPath = `../../../template/${selectedTemplate.folderPath}/index.vue`;
-  const importFunc = templateModules[importPath];
-  if (!importFunc) {
-    console.error(`未找到路径为 ${importPath} 的组件`);
+  const component = await loadTemplateComponent(selectedTemplate);
+  if (!component) {
+    console.error(`未找到模板组件: ${selectedTemplate.folderPath || selectedTemplate.id}`);
     message.error('模板组件加载失败，无法导出');
     return;
   }
@@ -289,9 +267,10 @@ const exportToPDF = async () => {
   let app: ReturnType<typeof createApp> | null = null;
   try {
     // 独立 app 实例渲染当前模板;finally 中统一清理,杜绝容器/实例泄漏
-    const mod = (await importFunc()) as { default: ComponentOptions };
-    app = createApp(mod.default, {
+    // 与实时预览同一组件、同一份 props(schema 模板额外带 schema),导出即所见
+    app = createApp(component, {
       colorShades: colorShades.value,
+      ...templateExtraProps(selectedTemplate),
     });
     app.mount(content);
     tempContainer.appendChild(content);

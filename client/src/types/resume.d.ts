@@ -71,7 +71,7 @@ export interface ResumeSetting {
   fontSize: number;     // 字体大小
   sectionSpacing: number;    // 板块之间的间距
   paragraphSpacing: number; // 段落之间的间距
-  currentTemplate: String;  // 当前简历模板ID
+  currentTemplate: string;  // 当前简历模板ID
   padding_left_right: number;  // 左右边距
   padding_top_bottom: number;  // 上下边距
 }
