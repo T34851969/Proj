@@ -26,6 +26,18 @@ from app.services.llm_client import call_openai_compatible
 
 logger = logging.getLogger(__name__)
 
+_SNIPPET_MAX_CHARS = 120
+
+
+def _make_snippet(content: Any) -> str | None:
+    """Collapse whitespace and cut a matched chunk down to a short, display-ready excerpt."""
+    text = re.sub(r"\s+", " ", str(content or "")).strip()
+    if not text:
+        return None
+    if len(text) <= _SNIPPET_MAX_CHARS:
+        return text
+    return text[:_SNIPPET_MAX_CHARS].rstrip() + "…"
+
 
 def _ensure_array(value: Any) -> list:
     return value if isinstance(value, list) else []
@@ -319,6 +331,7 @@ async def generate_resume(
                 documentName=ref["documentName"],
                 category=ref["category"],
                 score=round(ref["score"], 4),
+                snippet=_make_snippet(ref.get("content")),
             )
             for ref in references
         ],

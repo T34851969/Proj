@@ -4,6 +4,9 @@
   resolves `Authorization: Bearer <token>` for every /api request into
   request.state.user. Enforcement:
     * /api/health and /api/auth/* are always open
+    * template market public endpoints (GET /api/templates,
+      POST /api/templates/{id}/use) are open: the market must render for
+      anonymous visitors and offline-first clients
     * AUTH_MODE=required → anonymous requests get 401 (legacy X-Access-Code
       matching settings.access_code is still accepted during migration)
     * AUTH_MODE=optional → anonymous allowed (migration/compat mode)
@@ -15,6 +18,7 @@
 from __future__ import annotations
 
 import hmac
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -29,6 +33,7 @@ from app.services import auth as auth_service
 RATE_LIMITED_ROUTES = {("POST", "/api/chat"), ("POST", "/api/generate-resume")}
 _KB_ADMIN_PREFIX = "/api/knowledge-base"
 _KB_ADMIN_METHODS = {"PUT", "POST", "DELETE"}
+_PUBLIC_TEMPLATE_USE = re.compile(r"^/api/templates/[^/]+/use$")
 _LEGACY_USER = {"id": 0, "username": "__legacy_access_code__", "email": "", "role": "admin"}
 
 
@@ -40,7 +45,12 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.user = user  # may be None (anonymous / optional mode)
 
             path = request.url.path
-            open_path = path == "/api/health" or path.startswith("/api/auth/")
+            open_path = (
+                path == "/api/health"
+                or path.startswith("/api/auth/")
+                or (request.method == "GET" and path == "/api/templates")
+                or (request.method == "POST" and _PUBLIC_TEMPLATE_USE.match(path) is not None)
+            )
             if not open_path and user is None:
                 if settings.auth_mode == "required":
                     return JSONResponse(

@@ -69,13 +69,37 @@
                 <small>适用场景：{{ selectedTemplate.targetAudience }}</small>
               </div>
               <div class="inline-switch">
-                <span>启用知识库检索增强（RAG）</span>
+                <span class="label-with-help">
+                  启用知识库检索增强（RAG）
+                  <a-tooltip :title="ragHelpText">
+                    <question-circle-outlined class="help-icon" />
+                  </a-tooltip>
+                </span>
                 <a-switch v-model:checked="agentConfig.enableRag" />
               </div>
-              <div class="inline-switch" style="margin-top: 12px;">
+              <div class="inline-switch word-count-row">
                 <span>简历正文字数控制</span>
-                <a-slider v-model:value="agentConfig.wordCount" :min="300" :max="2000" :step="50" style="flex: 1; margin-left: 16px;" />
-                <span style="min-width: 50px; text-align: right;">{{ agentConfig.wordCount }} 字</span>
+                <div class="word-count-control">
+                  <a-slider
+                    v-model:value="agentConfig.wordCount"
+                    :min="300"
+                    :max="2000"
+                    :step="50"
+                    class="word-count-slider"
+                  />
+                  <a-input-number
+                    :value="agentConfig.wordCount"
+                    :min="300"
+                    :max="2000"
+                    :step="50"
+                    :precision="0"
+                    size="small"
+                    addon-after="字"
+                    class="word-count-input"
+                    @update:value="handleWordCountInput"
+                    @blur="handleWordCountBlur"
+                  />
+                </div>
               </div>
             </div>
 
@@ -103,7 +127,7 @@
             </div>
           </a-tab-pane>
 
-          <a-tab-pane v-if="!isMobile" key="knowledge" tab="知识库管理">
+          <a-tab-pane v-if="!isMobile && isAdmin" key="knowledge" tab="知识库管理">
             <KnowledgeBasePanel />
           </a-tab-pane>
 
@@ -150,7 +174,7 @@
             </div>
             <div class="mini-card">
               <span>当前生成模式</span>
-              <strong>{{ generatedResult?.meta.provider || '未生成' }}</strong>
+              <strong>{{ generatedResult ? providerLabel(generatedResult.meta.provider) : '未生成' }}</strong>
             </div>
           </div>
 
@@ -163,7 +187,7 @@
               show-icon
               class="fallback-alert"
               :message="`本次为本地回退生成：${generatedResult.meta.fallbackReason}`"
-              description="在「模型服务」中配置可用的模型接口后即可获得 AI 生成结果。"
+              :description="isAdmin ? '在「模型服务」中配置可用的模型接口后即可获得 AI 生成结果。' : '可在「账号与设置」中配置自己的模型接口，或联系管理员配置后获得 AI 生成结果。'"
             />
 
             <div class="result-card">
@@ -171,16 +195,32 @@
                 <h3>生成元信息</h3>
                 <a-tag class="template-style-tag" color="blue">{{ generatedResult.meta.templateName }}</a-tag>
               </div>
-              <p>生成提供方：{{ generatedResult.meta.provider }}</p>
-              <div class="tag-list">
-                <a-tag
-                  v-for="item in generatedResult.meta.knowledgeHits"
-                  :key="item.documentId"
-                  class="knowledge-hit-tag"
-                  color="processing"
-                >
-                  {{ item.documentName }} · {{ item.category }} · {{ item.score }}
-                </a-tag>
+              <p>生成提供方：{{ providerLabel(generatedResult.meta.provider) }}</p>
+
+              <div class="kb-refs">
+                <div class="kb-refs-title">
+                  <span>本次参考的知识库片段</span>
+                  <a-tag v-if="knowledgeHits.length" class="knowledge-hit-tag">{{ knowledgeHits.length }} 条</a-tag>
+                </div>
+                <p v-if="!lastRunRagEnabled" class="kb-refs-empty">
+                  本次未启用知识库参考。可在「生成策略」中打开 RAG 开关，让 AI 参考范文与岗位规范。
+                </p>
+                <p v-else-if="knowledgeHits.length === 0" class="kb-refs-empty">
+                  未命中相关参考资料。{{ isAdmin ? '可在「知识库管理」中补充目标岗位的范文或 JD。' : '可联系管理员补充目标岗位的范文或 JD。' }}
+                </p>
+                <ol v-else class="kb-refs-list">
+                  <li v-for="(item, index) in knowledgeHits" :key="`${item.documentId}-${index}`" class="kb-ref-item">
+                    <div class="kb-ref-head">
+                      <a-tooltip :title="`相关度排名第 ${index + 1}（匹配分 ${item.score}，仅用于本次结果内排序）`">
+                        <span class="kb-ref-rank">{{ index + 1 }}</span>
+                      </a-tooltip>
+                      <strong class="kb-ref-name">{{ item.documentName }}</strong>
+                      <a-tag v-if="item.category" class="knowledge-hit-tag">{{ item.category }}</a-tag>
+                      <span v-if="index === 0" class="kb-ref-top">最相关</span>
+                    </div>
+                    <p v-if="item.snippet" class="kb-ref-snippet">{{ item.snippet }}</p>
+                  </li>
+                </ol>
               </div>
             </div>
 
@@ -262,35 +302,85 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { message } from "ant-design-vue";
+import { QuestionCircleOutlined } from "@ant-design/icons-vue";
 import { useRouter } from "vue-router";
 import { generateResume, getPromptTemplates } from "../../api/agentAPI";
 import { useResumeStore } from "../../store";
 import { useBackendHealth } from "../../composables/useBackendHealth";
 import { useIsMobile } from "../../composables/useIsMobile";
+import { useSessionUser } from "../../composables/useSessionUser";
 import { sectionLabels } from "../../constants/sectionLabels";
-import { getSessionUser } from "../../utils/auth";
 import KnowledgeBasePanel from "./components/KnowledgeBasePanel.vue";
 import ModelConfigPanel from "./components/ModelConfigPanel.vue";
-import type { GeneratedResumeResponse, PromptTemplate, ResumeGenerateRequest } from "../../types/agent";
+import type { GeneratedResumeResponse, KnowledgeHit, PromptTemplate, ResumeGenerateRequest } from "../../types/agent";
 
 const router = useRouter();
 const resumeStore = useResumeStore();
 const health = useBackendHealth();
 // 移动端核心链路版不透出运营类面板(知识库/模型服务)
 const { isMobile } = useIsMobile();
-// 模型服务配置仅运营者可见(后端接口另有 admin 鉴权兜底)
-const isAdmin = getSessionUser()?.role === "admin";
+// 知识库写操作与模型服务配置仅运营者可见(后端另有 admin 鉴权兜底);随登录/切号即时刷新
+const { isAdmin } = useSessionUser();
 
 const activeTab = ref("strategy");
 const generating = ref(false);
 const pageLoading = ref(false);
 const templates = ref<PromptTemplate[]>([]);
 const generatedResult = ref<GeneratedResumeResponse | null>(null);
+// 记录发起生成时的 RAG 开关,结果区据此区分"未启用"与"启用但未命中"(生成后再拨开关不影响已出结果的说明)
+const lastRunRagEnabled = ref(false);
+
+// 管理类 tab 被隐藏(切成普通账号 / 窄屏)时回到生成策略,避免停在不存在的面板上
+watch([isAdmin, isMobile], () => {
+  if (activeTab.value !== "strategy" && (isMobile.value || !isAdmin.value)) {
+    activeTab.value = "strategy";
+  }
+});
+
+const ragHelpText = computed(() =>
+  `开启后，AI 会先从知识库里挑出与目标岗位最相关的优秀范文、写法规范和岗位 JD 片段作为参考再写简历；生成结果里会列出参考了哪些资料。${
+    isAdmin.value ? "资料可在「知识库管理」中维护。" : "知识库由管理员统一维护。"
+  }`
+);
+
+const knowledgeHits = computed<KnowledgeHit[]>(() => generatedResult.value?.meta.knowledgeHits ?? []);
+
+const PROVIDER_LABELS: Record<string, string> = {
+  llm: "AI 大模型生成",
+  "local-fallback": "本地模板回退生成",
+};
+
+function providerLabel(provider: string) {
+  return PROVIDER_LABELS[provider] || provider;
+}
 
 // 生成策略直接落在简历档案上,随档案保存与切换
 const agentConfig = computed(() => resumeStore.agentConfig);
+
+const WORD_COUNT_MIN = 300;
+const WORD_COUNT_MAX = 2000;
+const WORD_COUNT_DEFAULT = 800;
+
+function handleWordCountInput(val: number | string | null) {
+  if (val === null || val === "") return;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return;
+  // 输入过程中在合法范围内即时联动滑块;越界值等失焦或回车时再钳制,避免键入多位数字被中途改写
+  if (num >= WORD_COUNT_MIN && num <= WORD_COUNT_MAX) {
+    agentConfig.value.wordCount = Math.round(num);
+  }
+}
+
+function handleWordCountBlur() {
+  const num = Number(agentConfig.value.wordCount);
+  if (!Number.isFinite(num)) {
+    agentConfig.value.wordCount = WORD_COUNT_DEFAULT;
+    return;
+  }
+  agentConfig.value.wordCount = Math.min(WORD_COUNT_MAX, Math.max(WORD_COUNT_MIN, Math.round(num)));
+}
 
 const templateOptions = computed(() =>
   templates.value.map((item) => ({
@@ -423,7 +513,10 @@ async function handleGenerate() {
 
   generating.value = true;
   try {
-    generatedResult.value = await generateResume(buildGenerateRequest());
+    const request = buildGenerateRequest();
+    const result = await generateResume(request);
+    lastRunRagEnabled.value = request.enableRag;
+    generatedResult.value = result;
     message.success("智能体已生成结构化简历");
   } catch (error) {
     console.error(error);
@@ -554,6 +647,28 @@ onMounted(() => {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.word-count-row {
+  margin-top: 12px;
+}
+
+.word-count-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.word-count-slider {
+  flex: 1;
+  margin: 0 4px;
+}
+
+.word-count-input {
+  width: 112px;
+  flex-shrink: 0;
 }
 
 .section-title {
@@ -745,6 +860,108 @@ onMounted(() => {
 
 .result-item + .result-item {
   margin-top: 12px;
+}
+
+.label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-icon {
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.help-icon:hover {
+  color: var(--primary-color);
+}
+
+.kb-refs {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.kb-refs-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-color);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.kb-refs-empty {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.kb-refs-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kb-ref-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--inset-bg);
+  border: 1px solid var(--border-color);
+}
+
+.kb-ref-item + .kb-ref-item {
+  margin-top: 8px;
+}
+
+.kb-ref-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kb-ref-rank {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--primary-color);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: help;
+}
+
+.kb-ref-name {
+  min-width: 0;
+  color: var(--text-color);
+  word-break: break-all;
+}
+
+.kb-ref-head .knowledge-hit-tag {
+  margin: 0;
+}
+
+.kb-ref-top {
+  color: var(--primary-color);
+  font-size: 12px;
+}
+
+.kb-ref-snippet {
+  margin: 6px 0 0;
+  padding-left: 10px;
+  border-left: 3px solid var(--border-color);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 @media (max-width: 1380px) {

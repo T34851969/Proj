@@ -78,6 +78,21 @@ class TestKnowledgeBase:
         assert resp.status_code == 200
         assert resp.json()["chunkSize"] == 400
 
+    @pytest.mark.parametrize("overlap", [300, 450])
+    def test_config_rejects_overlap_not_below_chunk_size(self, client, overlap):
+        # 重叠 >= 分块会让 chunk_text 抛错,进而使所有开启 RAG 的生成 500,必须在入口拦下
+        resp = client.put(
+            "/api/knowledge-base/config",
+            json={
+                "chunkSize": 300,
+                "chunkOverlap": overlap,
+                "retrievalTopK": 5,
+                "matchAlgorithm": "token-overlap",
+                "embeddingProvider": "local",
+            },
+        )
+        assert resp.status_code == 422
+
     def test_upload_txt(self, client):
         buf = io.BytesIO("简历写作要点：一页为佳，突出量化成果。".encode("utf-8") * 10)
         resp = client.post(
@@ -126,6 +141,34 @@ class TestGenerateResume:
         assert body["resumeData"]["personalInfo"]["name"] == "张三"
         skills = [s["skillName"] for s in body["resumeData"]["skills"]]
         assert "Java" in skills
+
+    def test_rag_hits_carry_snippet(self, client):
+        content = "Java 后端开发简历要点：用 STAR 法则描述 Spring Boot 项目，量化接口性能提升。" * 10
+        doc_id = client.post(
+            "/api/knowledge-base/documents",
+            json={"name": "后端范文", "category": "技术岗", "content": content},
+        ).json()["id"]
+        try:
+            resp = client.post(
+                "/api/generate-resume",
+                json={
+                    "name": "张三",
+                    "school": "深圳技术大学",
+                    "applicationPosition": "Java 后端开发",
+                    "targetRole": "Java 后端开发",
+                    "skillsText": "Java\nSpring Boot",
+                    "enableRag": True,
+                },
+            )
+            assert resp.status_code == 200
+            hits = [h for h in resp.json()["meta"]["knowledgeHits"] if h["documentId"] == doc_id]
+            assert hits, "应命中刚写入的范文"
+            for hit in hits:
+                assert hit["snippet"]
+                assert len(hit["snippet"]) <= 121  # 120 字 + 省略号
+                assert "\n" not in hit["snippet"]
+        finally:
+            client.delete(f"/api/knowledge-base/documents/{doc_id}")
 
     def test_null_dates_accepted(self, client):
         """前端历史数据里日期可能为 null,导出不应 500。"""

@@ -28,7 +28,7 @@ async def lifespan(app: FastAPI):
     from app.services import embedding_service, kb_store
     from app.services import auth as auth_service
     from app.services import auth_store
-    from app.services import profile_store, runtime_config_store, usage_store
+    from app.services import profile_store, runtime_config_store, template_market_store, usage_store
     from app.services.kb_store import init_db, migrate_from_json
 
     loop = asyncio.get_running_loop()
@@ -41,6 +41,7 @@ async def lifespan(app: FastAPI):
     await loop.run_in_executor(None, runtime_config_store.init_db)
     await loop.run_in_executor(None, runtime_config_store.load_and_apply)
     await loop.run_in_executor(None, usage_store.init_db)
+    await loop.run_in_executor(None, template_market_store.init_db)
     embedding_service.warmup_async()
 
     yield

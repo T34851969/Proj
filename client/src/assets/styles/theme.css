@@ -267,7 +267,16 @@ a {
   border: 1px solid var(--border-color);
 }
 
+/* 全局轻提示避开顶部 72px 导航栏,防止遮挡菜单栏交互 */
+.ant-message {
+  top: 84px !important;
+}
+
 @media (max-width: 768px) {
+  .ant-message {
+    top: calc(16px + env(safe-area-inset-top)) !important;
+  }
+
   .ant-btn {
     min-height: 40px;
   }

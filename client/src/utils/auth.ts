@@ -51,15 +51,29 @@ export function getSessionUser(): SessionUser | null {
   }
 }
 
+/** 会话变更广播(登录/退出/令牌失效),供 useSessionUser 等 UI 层即时刷新角色 */
+export const SESSION_CHANGED_EVENT = "auth:session-changed";
+
+function notifySessionChanged(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.dispatchEvent(new Event(SESSION_CHANGED_EVENT));
+  } catch {
+    /* worker 等无 window 环境静默 */
+  }
+}
+
 export function saveSession(token: string, user: SessionUser): void {
   safeSet(TOKEN_KEY, token);
   safeSet(USER_KEY, JSON.stringify(user));
   safeSet(SKIPPED_KEY, ""); // 登录即清除匿名标记
+  notifySessionChanged();
 }
 
 export function clearSession(): void {
   safeSet(TOKEN_KEY, "");
   safeSet(USER_KEY, "");
+  notifySessionChanged();
 }
 
 export function hasSession(): boolean {
@@ -98,10 +112,20 @@ export function setAutoServerBase(url: string): void {
   safeSet(AUTO_SERVER_KEY, autoServerBase);
 }
 
+/** 桌面壳自动注入的本机后端地址(未注入时为空) */
+export function getAutoServerBase(): string {
+  return autoServerBase;
+}
+
+/** 用户手动配置的服务端地址(留空表示未手动覆盖) */
+export function getConfiguredServerBase(): string {
+  return normalizeServerUrl(safeGet(SERVER_URL_KEY));
+}
+
 export function getServerBase(): string {
   // 用户手填的地址优先(连接自建服务端),其次是桌面壳注入的本机后端。
   // 移动端壳注入为空 → 未配置时返回空串,请求将失败并由健康指示引导配置服务器地址。
-  const configured = normalizeServerUrl(safeGet(SERVER_URL_KEY));
+  const configured = getConfiguredServerBase();
   if (configured) return configured;
   return autoServerBase;
 }

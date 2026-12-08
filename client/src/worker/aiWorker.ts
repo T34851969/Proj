@@ -20,6 +20,23 @@ self.onmessage = async (event: MessageEvent<WorkerIncoming>) => {
     self.postMessage({ taskId, isComplete: true, error: true, result: message });
   };
 
+  const extractErrorDetail = async (response: Response): Promise<string> => {
+    const raw = await response.text().catch(() => "");
+    if (!raw) return `错误码: ${response.status}`;
+    try {
+      const parsed = JSON.parse(raw) as { detail?: unknown; message?: unknown };
+      if (typeof parsed?.detail === "string" && parsed.detail.trim()) {
+        return parsed.detail.trim();
+      }
+      if (typeof parsed?.message === "string" && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+    } catch {
+      /* 非 JSON 文本直接回退原始截取 */
+    }
+    return raw.slice(0, 200);
+  };
+
   try {
     const response = await fetch(`${serverBase}/api/chat`, {
       method: "POST",
@@ -32,17 +49,17 @@ self.onmessage = async (event: MessageEvent<WorkerIncoming>) => {
     });
 
     if (response.status === 401) {
-      fail("访问口令缺失或不正确，请在「网站配置」页填写访问口令");
+      fail("未登录或登录已过期，请前往「账号与设置」重新登录");
       return;
     }
     if (response.status === 400) {
-      const errText = await response.text().catch(() => "未知错误");
-      fail(`请求参数错误: ${errText.slice(0, 200)}`);
+      const detail = await extractErrorDetail(response);
+      fail(`请求参数错误：${detail}`);
       return;
     }
     if (!response.ok) {
-      const errText = await response.text().catch(() => `错误码: ${response.status}`);
-      fail(`请求失败: ${errText.slice(0, 200)}`);
+      const detail = await extractErrorDetail(response);
+      fail(detail);
       return;
     }
     if (!response.body) {
