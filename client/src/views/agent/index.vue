@@ -127,6 +127,7 @@
             </div>
           </a-tab-pane>
 
+          <a-tab-pane key="jd-tailor" tab="JD 体检与改写"><JdDiagnosisPanel /></a-tab-pane>
           <a-tab-pane v-if="!isMobile && isAdmin" key="knowledge" tab="知识库管理">
             <KnowledgeBasePanel />
           </a-tab-pane>
@@ -136,7 +137,7 @@
           </a-tab-pane>
         </a-tabs>
 
-        <div class="action-bar">
+        <div v-if="activeTab !== 'jd-tailor'" class="action-bar">
           <a-tooltip
             :title="health.status.value === 'down' ? '服务端离线，连接后可用' : '按当前档案数据与生成策略调用智能体'"
           >
@@ -152,7 +153,7 @@
         </div>
       </section>
 
-      <section class="right-panel">
+      <section v-if="activeTab !== 'jd-tailor'" class="right-panel">
         <div class="result-header">
           <div>
             <h2>生成结果预览</h2>
@@ -312,6 +313,7 @@ import { useBackendHealth } from "../../composables/useBackendHealth";
 import { useIsMobile } from "../../composables/useIsMobile";
 import { useSessionUser } from "../../composables/useSessionUser";
 import { sectionLabels } from "../../constants/sectionLabels";
+import JdDiagnosisPanel from "./components/JdDiagnosisPanel.vue";
 import KnowledgeBasePanel from "./components/KnowledgeBasePanel.vue";
 import ModelConfigPanel from "./components/ModelConfigPanel.vue";
 import type { GeneratedResumeResponse, KnowledgeHit, PromptTemplate, ResumeGenerateRequest } from "../../types/agent";
@@ -334,7 +336,7 @@ const lastRunRagEnabled = ref(false);
 
 // 管理类 tab 被隐藏(切成普通账号 / 窄屏)时回到生成策略,避免停在不存在的面板上
 watch([isAdmin, isMobile], () => {
-  if (activeTab.value !== "strategy" && (isMobile.value || !isAdmin.value)) {
+  if (["knowledge", "model"].includes(activeTab.value) && (isMobile.value || !isAdmin.value)) {
     activeTab.value = "strategy";
   }
 });
@@ -561,6 +563,8 @@ onMounted(() => {
   background: var(--panel-gradient);
   box-shadow: var(--panel-shadow);
 }
+
+.left-panel:only-child { grid-column: 1 / -1; }
 
 .left-panel {
   padding: 22px;

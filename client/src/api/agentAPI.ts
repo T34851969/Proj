@@ -37,7 +37,7 @@ const FRIENDLY_STATUS_TEXT: Record<number, string> = {
   504: "请求超时，请稍后重试",
 };
 
-const apiClient = axios.create({
+export const apiClient = axios.create({
   timeout: 60000,
   headers: {
     "Content-Type": "application/json",
@@ -116,7 +116,7 @@ export async function fetchMe() {
 
 
 // ---- AI 模型双模式:自带 Key(BYOK)时随请求携带,服务端当次转发不落库 ----
-function getUserLlm(): { apiUrl: string; apiKey: string; model: string } | undefined {
+export function getUserLlm(): { apiUrl: string; apiKey: string; model: string } | undefined {
   if (localStorage.getItem("aiModelMode") !== "custom") return undefined;
   try {
     const cfg = JSON.parse(localStorage.getItem("aiCustomLlm") || "null");
