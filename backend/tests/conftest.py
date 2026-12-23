@@ -26,6 +26,7 @@ def isolate_data_dir(tmp_path, monkeypatch):
     from app.config import settings
     from app.services import (
         auth_store,
+        interview_store,
         kb_store,
         profile_store,
         runtime_config_store,
@@ -51,7 +52,9 @@ def isolate_data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "llm_api_url", "")
     monkeypatch.setattr(settings, "llm_api_key", "")
     monkeypatch.setattr(settings, "llm_model", "")
+    interview_store.db.reset_state()
     yield data_dir
+    interview_store.db.reset_state()
 
 
 @pytest.fixture(autouse=True)

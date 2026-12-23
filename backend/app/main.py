@@ -17,7 +17,7 @@ from app.config import settings
 from app.core.errors import RequestIDMiddleware, register_exception_handlers
 from app.core.llm_gateway import close_llm_gateway
 from app.middleware import AuthMiddleware, RateLimitMiddleware
-from app.routes import admin, auth, chat, export, health, knowledge_base, llm_config, profiles, resume, resume_v1, templates
+from app.routes import admin, auth, chat, export, health, interviews_v1, knowledge_base, llm_config, profiles, resume, resume_v1, templates
 
 
 @asynccontextmanager
@@ -76,6 +76,7 @@ app.add_middleware(
 app.add_middleware(RequestIDMiddleware)
 register_exception_handlers(app)
 
+app.include_router(interviews_v1.router, prefix="/api")
 app.include_router(health.router, prefix="/api", tags=["Health"])
 app.include_router(auth.router, prefix="/api", tags=["Auth"])
 app.include_router(templates.router, prefix="/api", tags=["Templates"])

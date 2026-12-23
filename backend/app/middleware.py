@@ -30,7 +30,10 @@ from starlette.responses import JSONResponse
 from app.config import settings
 from app.services import auth as auth_service
 
-RATE_LIMITED_ROUTES = {("POST", "/api/v1/resume/diagnose"), ("POST", "/api/v1/resume/tailor"),
+RATE_LIMITED_ROUTES = {("POST", "/api/v1/interviews"),
+                       ("POST", "/api/v1/interviews/{session_id}/turns"),
+                       ("POST", "/api/v1/interviews/{session_id}/finish"),
+                       ("POST", "/api/v1/resume/diagnose"), ("POST", "/api/v1/resume/tailor"),
                        ("POST", "/api/chat"), ("POST", "/api/generate-resume")}
 _KB_ADMIN_PREFIX = "/api/knowledge-base"
 _KB_ADMIN_METHODS = {"PUT", "POST", "DELETE"}
@@ -108,7 +111,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             cls._hits.clear()
 
     async def dispatch(self, request: Request, call_next):
-        route = (request.method, request.url.path)
+        path = re.sub(r"^/api/v1/interviews/[^/]+/", "/api/v1/interviews/{session_id}/", request.url.path)
+        route = (request.method, path)
         if route in RATE_LIMITED_ROUTES and settings.rate_limit_per_minute > 0:
             user = getattr(request.state, "user", None)
             key = f"user:{user['username']}" if user else f"ip:{request.client.host if request.client else 'unknown'}"

@@ -97,6 +97,12 @@
 | POST | `/api/auth/change-password` | 登录 | 修改自己的密码 |
 | POST | `/api/v1/resume/diagnose` | 登录 | JD 体检（限流） |
 | POST | `/api/v1/resume/tailor` | 登录 | 字段改写（限流） |
+| POST | `/api/v1/interviews` | 登录 | 创建 |
+| GET | `/api/v1/interviews` | 登录 | 历史 |
+| GET | `/api/v1/interviews/{session_id}` | 登录 | 详情 |
+| DELETE | `/api/v1/interviews/{session_id}` | 登录 | 删除 |
+| POST | `/api/v1/interviews/{session_id}/turns` | 登录 | 回答 |
+| POST | `/api/v1/interviews/{session_id}/finish` | 登录 | 复盘 |
 | POST | `/api/generate-resume` | 登录 | 生成简历（限流） |
 | POST | `/api/export-resume/docx` | 登录 | 导出 Word |
 | POST | `/api/chat` | 登录 | AI 对话，SSE 流式（限流） |
@@ -695,6 +701,12 @@ data: [DONE]
 
 `POST /api/v1/resume/tailor` 接收 ResumeTailorRequest，返回 ResumeTailorResponse。按 section 和 itemId 定位字段，技能按行分隔。新增数字或技术词标记 needs_confirmation。无模型时返回 local-fallback，两条接口均为 200，鉴权和限流同简历生成。
 
+## 15. 模拟面试
+
+仅登录用户可访问自己的记录，最多 50 场，超限返回 409。创建、回答和结束均限流。POST `/api/v1/interviews` 提交 InterviewCreateRequest（JD 10–12000 字，简历或单段经历必填，3–10 题），201 返回 InterviewSessionDetail。GET 集合返回 InterviewSessionMeta[]，GET 单条返回含全部轮次的详情，DELETE 成功返回 204。不存在或非本人返回 404。
+
+POST 子路径 `/turns` 提交 InterviewTurnRequest（1–8000 字）。SSE 按顺序发送 decision（action 为 follow_up、next_topic 或 wrap_up，topicIndex 从 0 起，followUpDepth 最多 2，briefNote 描述判定）、delta（text）和 done（turnId、status、currentTopicIndex）。收到 done 后可重新读取断点。wrap_up 后只可结束，POST `/finish` 提交 InterviewFinishRequest，返回 InterviewReport，重复结束返回已有报告。无模型时使用本地问题及五维评分。
+
 ## 附录 A 数据模型
 
 以 TypeScript 书写，字段名与后端 Pydantic 模型完全一致（后端用驼峰，不转下划线）。约束写在注释里。
@@ -1054,6 +1066,76 @@ interface TailorMeta {
 interface ResumeTailorResponse {
   diffs: (ResumeDiffItem)[];
   meta: TailorMeta;
+}
+```
+
+```ts
+interface InterviewCreateRequest {
+  title?: string;
+  jobDescription: string;
+  resumeData?: GeneratedResumeData | null;
+  focusExperience?: string;
+  style?: 'gentle' | 'technical' | 'stress' | 'hr';
+  maxQuestions?: number;
+  enableRag?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewTurnRequest {
+  answer: string;
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewFinishRequest {
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewTopicPlan {
+  topic: string;
+  question: string;
+}
+interface InterviewTurn {
+  id: string;
+  role: 'assistant' | 'user';
+  content: string;
+  topicIndex: number;
+  followUpDepth: number;
+  action: 'follow_up' | 'next_topic' | 'wrap_up' | 'answer';
+}
+interface RubricDimensionScore {
+  key: 'technical_depth' | 'project_authenticity' | 'star_clarity' | 'jd_alignment' | 'adaptability';
+  name: string;
+  score: number;
+  comment: string;
+}
+interface InterviewTurnReview {
+  question: string;
+  answerSummary: string;
+  score: number;
+  improvedAnswerHint: string;
+}
+interface InterviewReport {
+  overallScore: number;
+  recommendation: 'strong_hire' | 'hire' | 'borderline' | 'no_hire';
+  dimensions: (RubricDimensionScore)[];
+  strengths: (string)[];
+  weaknesses: (string)[];
+  turnReviews: (InterviewTurnReview)[];
+  resumeFeedbackSuggestions: (string)[];
+  provider: 'llm' | 'local-fallback';
+}
+interface InterviewSessionMeta {
+  id: string;
+  title: string;
+  style: 'gentle' | 'technical' | 'stress' | 'hr';
+  status: 'in_progress' | 'completed';
+  currentTopicIndex: number;
+  maxQuestions: number;
+  createdAt: string;
+  updatedAt: string;
+}
+interface InterviewSessionDetail extends InterviewSessionMeta {
+  plan: (InterviewTopicPlan)[];
+  turns: (InterviewTurn)[];
+  knowledgeHits: (KnowledgeHit)[];
+  report: InterviewReport | null;
 }
 ```
 
