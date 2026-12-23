@@ -24,3 +24,10 @@ def require_admin(request: Request) -> dict:
     if user.get('role') != 'admin':
         raise ForbiddenError('该操作仅限运营者账号')
     return user
+
+
+def require_kb_admin(request: Request):
+    # Single-user installations historically allow anonymous KB maintenance.
+    if settings.auth_mode == 'required':
+        return require_admin(request)
+    return get_optional_user(request)

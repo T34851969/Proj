@@ -1,4 +1,4 @@
-"""LLM runtime config tests: admin gating, masking, hot-apply onto settings, reset."""
+"""LLM runtime config tests: admin gating, masking, hot reload, reset."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import settings
+from app.core.config_resolver import resolve_llm_config
 from app.main import app
 from app.services import runtime_config_store
 
@@ -76,10 +77,10 @@ class TestConfigLifecycle:
             assert "sk-testabcd1234" not in body["keyMasked"]  # 明文永不回传
             assert body["keyMasked"].endswith("1234")
 
-            # 热生效:settings 立即被覆写,health provider 翻转
-            assert settings.llm_api_url == "http://127.0.0.1:9/v1/chat/completions"
-            assert settings.llm_api_key == "sk-testabcd1234"
-            assert settings.llm_model == "qwen-plus"
+            # 热生效:解析器立即读取覆盖值,health provider 翻转
+            assert resolve_llm_config().api_url == "http://127.0.0.1:9/v1/chat/completions"
+            assert resolve_llm_config().api_key == "sk-testabcd1234"
+            assert resolve_llm_config().model == "qwen-plus"
             assert c.get("/api/health").json()["provider"] == "llm-configured"
 
             # 二次保存不填 key:沿用已存 key
@@ -90,8 +91,8 @@ class TestConfigLifecycle:
                 headers=_auth(token),
             )
             assert r.status_code == 200
-            assert settings.llm_api_key == "sk-testabcd1234"
-            assert settings.llm_model == "qwen-turbo"
+            assert resolve_llm_config().api_key == "sk-testabcd1234"
+            assert resolve_llm_config().model == "qwen-turbo"
 
             # 清除覆盖:回到 env
             r = c.delete("/api/llm-config", headers=_auth(token))
@@ -130,8 +131,8 @@ class TestConfigLifecycle:
         monkeypatch.setattr(settings, "llm_api_url", "")
         monkeypatch.setattr(settings, "llm_api_key", "")
         assert runtime_config_store.load_and_apply() is True
-        assert settings.llm_api_url == "http://persist/v1"
-        assert settings.llm_api_key == "sk-persist99"
+        assert resolve_llm_config().api_url == "http://persist/v1"
+        assert resolve_llm_config().api_key == "sk-persist99"
 
 
 class TestConnectivity:

@@ -159,11 +159,11 @@
 | --- | --- | --- |
 | `ok` | 恒 `true` | 进程存活即真 |
 | `now` | ISO 8601 | 服务端当前时间 |
-| `provider` | `llm-configured` / `local-fallback` | `.env` 里 `LLM_API_URL` 与 `LLM_API_KEY` 是否同时非空 |
+| `provider` | `llm-configured` / `local-fallback` | 在线配置与环境配置解析后 URL 和 Key 是否同时非空 |
 | `embedding` | `ready` / `loading` / `unavailable: <原因>` / `not-installed` | 本地嵌入模型状态 |
 | `auth` | `enabled` / `disabled` | **仅反映旧版 `ACCESS_CODE` 是否设置**，与 `AUTH_MODE` 无关 |
 
-> `provider` 只看 `.env` 里的两个变量；运营者在界面保存的在线配置（`runtime.sqlite3`）**不会**让它变成 `llm-configured`。判断"实际能不能用 AI"请以 `POST /api/generate-resume` 返回的 `meta.provider`，或 `GET /api/llm-config` 的 `hasKey` 为准。
+> provider 按运行时配置优先、环境配置兜底的顺序检查 URL 和 Key。保存或清除配置后立即生效，连通性由模型测试接口验证。
 
 ---
 
@@ -350,7 +350,7 @@ data: [DONE]
 
 | 码 | detail | 触发 |
 | --- | --- | --- |
-| 502 | `服务端未配置模型接口,可在「我的」中改用自带 Key 模式` | 无 `userLlm` 且 `.env` 未配 `LLM_API_URL`/`LLM_API_KEY` |
+| 502 | `服务端未配置模型接口,可在「我的」中改用自带 Key 模式` | 无 `userLlm` 且在线配置和环境均未配 `LLM_API_URL`/`LLM_API_KEY` |
 | 401 | `API Key 无效或已过期` | 上游返回 401 |
 | 400 | `上游 API 返回 400: <body>` | 上游拒绝请求 |
 | 502 | `上游 LLM API 请求失败: <异常>` / `上游 LLM API 错误 <code>: <body>` | 连接失败或上游 5xx |
@@ -415,7 +415,7 @@ data: [DONE]
 | `chunkSize` | 50–2000 |
 | `chunkOverlap` | 0–500（且需小于 `chunkSize`） |
 | `retrievalTopK` | 1–100 |
-| `matchAlgorithm` | `token-overlap` / `vector-cosine` |
+| `matchAlgorithm` | `token-overlap` / `vector-cosine` / `hybrid-rrf`（倒数排名融合，向量不可用时回退关键词） |
 | `embeddingProvider` | `local` |
 
 **响应** 更新后的 `KnowledgeBaseConfig`。
@@ -859,7 +859,7 @@ interface KnowledgeBaseConfigUpdate {
   chunkSize: number;        // 50..2000
   chunkOverlap: number;     // 0..500
   retrievalTopK: number;    // 1..100
-  matchAlgorithm: "token-overlap" | "vector-cosine";
+  matchAlgorithm: "token-overlap" | "vector-cosine" | "hybrid-rrf";
   embeddingProvider: "local";
 }
 

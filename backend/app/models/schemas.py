@@ -28,7 +28,7 @@ class KnowledgeBaseConfigUpdate(BaseModel):
     chunkSize: int = Field(..., ge=50, le=2000)
     chunkOverlap: int = Field(..., ge=0, le=500)
     retrievalTopK: int = Field(..., ge=1, le=100)
-    matchAlgorithm: Literal["token-overlap", "vector-cosine"]
+    matchAlgorithm: Literal["token-overlap", "vector-cosine", "hybrid-rrf"]
     embeddingProvider: Literal["local"]
 
     @model_validator(mode="after")

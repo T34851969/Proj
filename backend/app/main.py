@@ -46,12 +46,10 @@ async def lifespan(app: FastAPI):
     await loop.run_in_executor(None, template_market_store.init_db)
     embedding_service.warmup_async()
 
-    yield
-
-    from app.services.llm_client import close_client
-
-    await close_llm_gateway()
-    await close_client()
+    try:
+        yield
+    finally:
+        await close_llm_gateway()
 
 
 app = FastAPI(

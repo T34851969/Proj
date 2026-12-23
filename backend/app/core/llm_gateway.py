@@ -22,7 +22,10 @@ class LLMProvider(Protocol):
 
 class OpenAICompatibleProvider:
     def __init__(self, client=None):
-        self.client = client or httpx.AsyncClient(timeout=settings.llm_timeout)
+        try:
+            self.client = client or httpx.AsyncClient(timeout=settings.llm_timeout)
+        except ImportError as exc:
+            raise UpstreamLlmError('当前代理配置不可用，请检查服务端网络设置') from exc
 
     async def _request(self, messages, user_llm, mode, *, config=None, timeout=None, **options):
         cfg = config or resolve_llm_config(user_llm)

@@ -45,29 +45,35 @@ def parse_txt(file_bytes: bytes) -> str:
         return file_bytes.decode("gbk", errors="replace")
 
 
+class ParserRegistry:
+    def __init__(self):
+        self._formats = {}
+
+    def register(self, extension, magic_validator, parser_fn):
+        self._formats[extension.lower().lstrip('.')] = (magic_validator, parser_fn)
+
+    def get(self, filename):
+        return self._formats.get(filename.lower().rsplit('.', 1)[-1]) if '.' in filename else None
+
+
+parsers = ParserRegistry()
+parsers.register('.pdf', lambda data: data.startswith(b'%PDF-'), parse_pdf)
+parsers.register('.docx', lambda data: data.startswith(b'PK\x03\x04'), parse_docx)
+for extension in ('.txt', '.md'):
+    parsers.register(extension, lambda data: b'\x00' not in data[:4096], parse_txt)
+
+
 def validate_magic_bytes(filename: str, file_bytes: bytes) -> None:
-    """Reject files whose content does not match the declared extension."""
-    lower_name = filename.lower()
-    head = file_bytes[:8]
-    if lower_name.endswith(".docx") and not head.startswith(b"PK\x03\x04"):
-        raise ValueError("文件内容与 .docx 格式不符(文件可能已损坏或被改名)")
-    if lower_name.endswith(".pdf") and not head.startswith(b"%PDF-"):
-        raise ValueError("文件内容与 .pdf 格式不符(文件可能已损坏或被改名)")
-    if lower_name.endswith((".txt", ".md")) and b"\x00" in file_bytes[:4096]:
-        raise ValueError("文件包含二进制内容，无法作为文本解析")
+    entry = parsers.get(filename)
+    if entry and not entry[0](file_bytes):
+        if entry[1] is parse_txt:
+            raise ValueError('文件包含二进制内容，无法作为文本解析')
+        raise ValueError(f"文件内容与 .{filename.lower().rsplit('.', 1)[-1]} 格式不符(文件可能已损坏或被改名)")
 
 
 def parse_file(filename: str, file_bytes: bytes) -> Tuple[str, str]:
-    """Parse uploaded file and return (filename, text).
-
-    Raises ValueError for unsupported or mismatched file types.
-    """
+    entry = parsers.get(filename)
+    if not entry:
+        raise ValueError(f'不支持的文件类型: {filename}，仅支持 .docx, .pdf, .txt, .md')
     validate_magic_bytes(filename, file_bytes)
-    lower_name = filename.lower()
-    if lower_name.endswith(".docx"):
-        return filename, parse_docx(file_bytes)
-    if lower_name.endswith(".pdf"):
-        return filename, parse_pdf(file_bytes)
-    if lower_name.endswith(".txt") or lower_name.endswith(".md"):
-        return filename, parse_txt(file_bytes)
-    raise ValueError(f"不支持的文件类型: {filename}，仅支持 .docx, .pdf, .txt, .md")
+    return filename, entry[1](file_bytes)

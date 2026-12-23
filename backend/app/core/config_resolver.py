@@ -20,7 +20,7 @@ class ResolvedLlmConfig:
 
 def resolve_llm_config(user_llm: UserLlmConfig | None = None) -> ResolvedLlmConfig:
     if user_llm:
-        return ResolvedLlmConfig(user_llm.apiUrl or settings.llm_api_url,
+        return ResolvedLlmConfig(user_llm.apiUrl or resolve_llm_config().api_url,
                                  user_llm.apiKey, user_llm.model, 'byok')
     override = runtime_config_store.get_llm_config()
     return ResolvedLlmConfig(

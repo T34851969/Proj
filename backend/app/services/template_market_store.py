@@ -23,11 +23,10 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-import threading
 import uuid
-from contextlib import contextmanager
+from app.storage.sqlite import SQLiteDatabase
 from datetime import datetime, timezone
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 
 from pydantic import ValidationError
 
@@ -78,9 +77,6 @@ _COLUMNS = (
     " thumbnail, author, link, status, sort_order, usage_count, created_at, updated_at"
 )
 
-_init_lock = threading.Lock()
-_initialized = False
-
 
 class TemplateNotFound(LookupError):
     pass
@@ -94,35 +90,9 @@ class TemplateProtected(ValueError):
     pass
 
 
-@contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
-    global _initialized
-    path = settings.templates_db_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=30000")
-        if not _initialized:
-            with _init_lock:
-                if not _initialized:
-                    conn.executescript(_SCHEMA)
-                    _seed(conn)
-                    _initialized = True
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
-def init_db() -> None:
-    with _connect() as conn:
-        conn.executescript(_SCHEMA)
-        _seed(conn)
+db = SQLiteDatabase(lambda: settings.templates_db_path, [], schema=_SCHEMA, row_factory=sqlite3.Row, seed=lambda conn: _seed(conn))
+_connect = db.connection
+init_db = db.init_db
 
 
 def _now() -> str:
