@@ -41,6 +41,13 @@ _PUBLIC_TEMPLATE_USE = re.compile(r"^/api/templates/[^/]+/use$")
 _LEGACY_USER = {"id": 0, "username": "__legacy_access_code__", "email": "", "role": "admin"}
 
 
+def _error(request, status, code, detail):
+    body = {'detail': detail}
+    if request.url.path.startswith('/api/v1/'):
+        body.update(code=code, requestId=request.state.request_id)
+    return JSONResponse(body, status_code=status)
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         request.state.user = None
@@ -57,10 +64,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             )
             if not open_path and user is None:
                 if settings.auth_mode == "required":
-                    return JSONResponse(
-                        status_code=401,
-                        content={"detail": "未登录或令牌无效，请先注册/登录"},
-                    )
+                    return _error(request, 401, 'UNAUTHORIZED', '未登录或令牌无效，请先注册/登录')
 
             # Shared knowledge base is operated content: admin-only mutations
             # in commercial mode.
@@ -117,10 +121,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             user = getattr(request.state, "user", None)
             key = f"user:{user['username']}" if user else f"ip:{request.client.host if request.client else 'unknown'}"
             if not self._allow(key):
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "请求过于频繁，请稍后再试"},
-                )
+                return _error(request, 429, 'RATE_LIMITED', '请求过于频繁，请稍后再试')
         return await call_next(request)
 
     def _allow(self, key: str) -> bool:
