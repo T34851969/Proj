@@ -30,7 +30,8 @@ from starlette.responses import JSONResponse
 from app.config import settings
 from app.services import auth as auth_service
 
-RATE_LIMITED_ROUTES = {("POST", "/api/chat"), ("POST", "/api/generate-resume")}
+RATE_LIMITED_ROUTES = {("POST", "/api/v1/resume/diagnose"), ("POST", "/api/v1/resume/tailor"),
+                       ("POST", "/api/chat"), ("POST", "/api/generate-resume")}
 _KB_ADMIN_PREFIX = "/api/knowledge-base"
 _KB_ADMIN_METHODS = {"PUT", "POST", "DELETE"}
 _PUBLIC_TEMPLATE_USE = re.compile(r"^/api/templates/[^/]+/use$")

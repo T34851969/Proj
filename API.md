@@ -95,6 +95,8 @@
 | POST | `/api/auth/logout` | 登录 | 登出（吊销当前令牌） |
 | GET | `/api/auth/me` | 登录 | 当前身份 |
 | POST | `/api/auth/change-password` | 登录 | 修改自己的密码 |
+| POST | `/api/v1/resume/diagnose` | 登录 | JD 体检（限流） |
+| POST | `/api/v1/resume/tailor` | 登录 | 字段改写（限流） |
 | POST | `/api/generate-resume` | 登录 | 生成简历（限流） |
 | POST | `/api/export-resume/docx` | 登录 | 导出 Word |
 | POST | `/api/chat` | 登录 | AI 对话，SSE 流式（限流） |
@@ -687,6 +689,12 @@ data: [DONE]
 
 ---
 
+## 14. JD 体检与改写
+
+`POST /api/v1/resume/diagnose` 接收 ResumeDiagnoseRequest，返回 ResumeDiagnoseResponse。JD 长度 20–12000，关键词覆盖、量化密度、分区完整和描述规范分别占 50、20、15、15 分。coverageRate 取值 0–1。关闭模型或调用失败时返回 rule-only。
+
+`POST /api/v1/resume/tailor` 接收 ResumeTailorRequest，返回 ResumeTailorResponse。按 section 和 itemId 定位字段，技能按行分隔。新增数字或技术词标记 needs_confirmation。无模型时返回 local-fallback，两条接口均为 200，鉴权和限流同简历生成。
+
 ## 附录 A 数据模型
 
 以 TypeScript 书写，字段名与后端 Pydantic 模型完全一致（后端用驼峰，不转下划线）。约束写在注释里。
@@ -977,6 +985,77 @@ interface AdminEvent {
 ```
 
 ---
+
+```ts
+interface ResumeDiagnoseRequest {
+  resumeData: GeneratedResumeData;
+  jobDescription: string;
+  targetRole?: string;
+  enableLlm?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface AtsKeywordSummary {
+  matchedKeywords: (string)[];
+  missingKeywords: (string)[];
+  coverageRate: number;
+}
+interface AtsRuleCheck {
+  code: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+interface JdEvidenceItem {
+  jdRequirement: string;
+  matchedQuote: string;
+  section: string;
+  matchLevel: 'strong' | 'partial' | 'missing';
+  gapAdvice: string;
+}
+interface DiagnoseMeta {
+  provider: 'llm' | 'rule-only';
+  fallbackReason: string;
+  latencyMs: number;
+}
+interface ResumeDiagnoseResponse {
+  atsScore: number;
+  keywordSummary: AtsKeywordSummary;
+  ruleChecks: (AtsRuleCheck)[];
+  evidenceMappings: (JdEvidenceItem)[];
+  overallAdvice: string;
+  meta: DiagnoseMeta;
+}
+interface ResumeTailorRequest {
+  resumeData: GeneratedResumeData;
+  jobDescription: string;
+  focusSections?: ('summary' | 'workExperience' | 'projects' | 'skills')[];
+  missingKeywords?: (string)[];
+  enableRag?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface ResumeDiffItem {
+  id: string;
+  section: 'summary' | 'workExperience' | 'projects' | 'skills';
+  itemId: number | null;
+  field: string;
+  label: string;
+  before: string;
+  after: string;
+  reason: string;
+  factCheckStatus: 'verified' | 'needs_confirmation';
+  warnings: (string)[];
+}
+interface TailorMeta {
+  provider: 'llm' | 'local-fallback';
+  fallbackReason: string;
+  knowledgeHits: (KnowledgeHit)[];
+  latencyMs: number;
+}
+interface ResumeTailorResponse {
+  diffs: (ResumeDiffItem)[];
+  meta: TailorMeta;
+}
+```
 
 ## 附录 B 客户端接入要点
 

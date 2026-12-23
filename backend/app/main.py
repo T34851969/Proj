@@ -17,7 +17,7 @@ from app.config import settings
 from app.core.errors import RequestIDMiddleware, register_exception_handlers
 from app.core.llm_gateway import close_llm_gateway
 from app.middleware import AuthMiddleware, RateLimitMiddleware
-from app.routes import admin, auth, chat, export, health, knowledge_base, llm_config, profiles, resume, templates
+from app.routes import admin, auth, chat, export, health, knowledge_base, llm_config, profiles, resume, resume_v1, templates
 
 
 @asynccontextmanager
@@ -80,6 +80,7 @@ app.include_router(health.router, prefix="/api", tags=["Health"])
 app.include_router(auth.router, prefix="/api", tags=["Auth"])
 app.include_router(templates.router, prefix="/api", tags=["Templates"])
 app.include_router(knowledge_base.router, prefix="/api", tags=["Knowledge Base"])
+app.include_router(resume_v1.router, prefix="/api")
 app.include_router(resume.router, prefix="/api", tags=["Resume Generation"])
 app.include_router(export.router, prefix="/api", tags=["Export"])
 app.include_router(chat.router, prefix="/api", tags=["Chat Proxy"])
