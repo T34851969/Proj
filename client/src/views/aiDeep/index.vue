@@ -15,6 +15,8 @@ defineOptions({
 
 provide("resumeProject", resumeProject);
 provide("jd", jd);
+provide("interviewStyle", ref("technical"));
+provide("useWholeResume", ref(false));
 
 // 移动端:聊天优先,配置收进抽屉
 const { isMobile } = useIsMobile();

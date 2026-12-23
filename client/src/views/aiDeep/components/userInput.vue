@@ -4,6 +4,8 @@ import { message } from "ant-design-vue";
 import { useResumeStore } from "../../../store";
 import { useChatPresets } from "../../../composables/useChatPresets";
 
+const style = inject<Ref<string>>("interviewStyle")!;
+const whole = inject<Ref<boolean>>("useWholeResume")!;
 const resumeStore = useResumeStore();
 
 interface ExperienceOption {
@@ -114,6 +116,13 @@ function removeCurrent() {
       <a-textarea v-model:value="jd" placeholder="粘贴目标岗位的职位描述（JD）..." class="custom-textarea" />
     </div>
 
+    <div class="select-section">
+      <label>使用整份当前简历（模拟面试） <a-switch v-model:checked="whole" /></label>
+      <span class="header-title">面试官风格</span>
+      <a-select v-model:value="style" :options="[
+        { value:'gentle', label:'温和引导' }, { value:'technical', label:'技术深挖' },
+        { value:'stress', label:'压力拷打' }, { value:'hr', label:'HR' }]" />
+    </div>
     <!-- 选项框-用户可以选择一段经历来进行问答 -->
     <div class="select-section">
       <div class="input-header">
