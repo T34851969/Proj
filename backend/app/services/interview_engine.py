@@ -44,10 +44,12 @@ STYLES = {'gentle': '我们从一个例子开始。', 'technical': '请具体到
 async def plan_topics(req, material, hits):
     if resolve_llm_config(req.userLlm).ready:
         try:
-            result = await structured('plan', Plan, dict(material=material,
-                references=[h.snippet for h in hits]), req.userLlm)
-            if len(result.plan) == req.maxQuestions:
-                return result.plan
+            data = dict(material=material, maxQuestions=req.maxQuestions,
+                        references=[h.snippet for h in hits])
+            result = await structured('plan', Plan, data, req.userLlm)
+            # 后续按题号访问大纲，题目不足时才需要本地补救。
+            if len(result.plan) >= req.maxQuestions:
+                return result.plan[:req.maxQuestions]
         except (ValueError, AppError):
             pass
     intro = f'针对「{req.jobDescription[:32]}」，'
@@ -106,8 +108,16 @@ async def stream_interviewer_reply(detail, material, decision, req):
     if resolve_llm_config(req.userLlm).ready:
         emitted = False
         try:
-            messages = [dict(role='system', content='你是面试官。仅输出下一道问题，遵循以下提问方向：' + question),
-                        dict(role='user', content=material + detail.turns[-1].content + req.answer)]
+            system = (
+                f'你是面试官，风格为 {detail.style}。{STYLES[detail.style]}'
+                f'仅输出一个问题，不代答。提问方向：{question}'
+            )
+            context = (
+                f'【候选人与岗位材料】\n{material}\n\n'
+                f'【上一轮提问】\n{detail.turns[-1].content}\n\n'
+                f'【候选人回答】\n{req.answer}'
+            )
+            messages = [dict(role='system', content=system), dict(role='user', content=context)]
             async for chunk in get_llm_gateway().stream_chat(messages, req.userLlm):
                 emitted = True
                 yield chunk
@@ -148,11 +158,11 @@ def local_report(detail, jd):
 async def generate_rubric_report(detail, material, user_llm):
     if resolve_llm_config(user_llm).ready:
         try:
-            report = await structured('rubric', InterviewReport, dict(material=material,
-                turns=[t.model_dump() for t in detail.turns]), user_llm)
-            if len(report.turnReviews) == len(detail.turns) // 2:
-                report.provider = 'llm'
-                return report
+            data = dict(material=material, turns=[t.model_dump() for t in detail.turns])
+            report = await structured('rubric', InterviewReport, data, user_llm)
+            # InterviewReport 已校验五维完整性，部分轮次缺评时保留已有点评。
+            report.provider = 'llm'
+            return report
         except (AppError, ValueError):
             pass
     return local_report(detail, json.loads(material)['jobDescription'])

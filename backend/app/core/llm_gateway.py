@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from time import perf_counter
 from typing import AsyncIterator, Protocol
 
@@ -18,6 +19,27 @@ class LLMProvider(Protocol):
     async def complete_json(self, messages, user_llm=None, **options) -> dict: ...
     async def complete_text(self, messages, user_llm=None, **options) -> str: ...
     def stream_chat(self, messages, user_llm=None, **options) -> AsyncIterator[str]: ...
+
+
+async def _upstream_error(response: httpx.Response, api_key: str):
+    status = response.status_code
+    body = (await response.aread()).decode('utf-8', errors='replace')
+    # 上游可能回显请求凭证，必须先脱敏再截断，避免边界处泄露部分密钥。
+    for secret in (api_key, json.dumps(api_key)[1:-1]):
+        body = body.replace(secret, '[REDACTED]')
+    body = re.sub(r"(?i)\bBearer\s+[^\s,\"']+", 'Bearer [REDACTED]', body)
+    body = re.sub(r"(?i)(api[_ -]?key[\"']?\s*[:=]\s*[\"']?)[^\s,\"']+", r'\1[REDACTED]', body)
+    summary = body.strip()[:200]
+    if status == 401 and not summary:
+        summary = 'API Key 无效或已过期'
+    detail = f'上游 API 返回 {status}'
+    if summary:
+        detail += f': {summary}'
+    if status == 400:
+        return BadRequestError(detail)
+    if status == 401:
+        return UnauthorizedError(detail)
+    return UpstreamLlmError(detail)
 
 
 class OpenAICompatibleProvider:
@@ -43,11 +65,11 @@ class OpenAICompatibleProvider:
                 try:
                     async with self.client.stream('POST', cfg.api_url, json=payload, headers=headers,
                                                   timeout=timeout or settings.llm_timeout) as response:
-                        if response.status_code == 401:
-                            raise UnauthorizedError('API Key 无效或已过期')
-                        if response.status_code == 400:
-                            raise BadRequestError('上游 API 返回 400')
-                        response.raise_for_status()
+                        if not response.is_success:
+                            # 参数和鉴权错误直接返回，其他状态沿用原有的一次重试。
+                            if not attempt and response.status_code not in (400, 401):
+                                continue
+                            raise await _upstream_error(response, cfg.api_key)
                         if not stream:
                             data = json.loads(await response.aread())
                             usage = data.get('usage')

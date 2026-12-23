@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { resumeDataFromStore } from '../../../utils/resumeMapper'
-import { ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useProfileStore } from '../../../store/useProfileStore'
 import { useResumeStore } from '../../../store'
@@ -17,7 +17,8 @@ const jd = ref('')
 const busy = ref('')
 const report = ref<ResumeDiagnoseResponse>()
 const note = ref('')
-watch(jd, () => { report.value = undefined; reset([]); note.value = '' })
+const lastJd = ref('')
+const jdChanged = computed(() => jd.value.trim() !== lastJd.value && !!(report.value || edits.value.length || note.value))
 
 async function run(action: 'diagnose' | 'tailor') {
   if (jd.value.trim().length < 20) return message.warning('请至少填写 20 个字符的岗位描述')
@@ -25,15 +26,20 @@ async function run(action: 'diagnose' | 'tailor') {
   const resumeData = resumeDataFromStore(store)
   const payload = { jobDescription: jd.value.trim(), resumeData }
   try {
-    reset([])
-    note.value = ''
-    if (action === 'diagnose') report.value = await diagnoseResume(payload)
-    else {
-      const result = await tailorResume({ ...payload, missingKeywords: report.value?.keywordSummary.missingKeywords })
+    if (action === 'diagnose') {
+      report.value = await diagnoseResume(payload)
+      reset([])
+      note.value = ''
+    } else {
+      const sameJob = payload.jobDescription === lastJd.value
+      const missingKeywords = sameJob ? report.value?.keywordSummary.missingKeywords : undefined
+      const result = await tailorResume({ ...payload, missingKeywords })
+      if (!sameJob) report.value = undefined
       reset(result.diffs)
       note.value = result.meta.fallbackReason ? result.meta.fallbackReason + '，请先填写本地模板再采纳' : ''
       if (!result.diffs.length) note.value = '本次没有需要改写的字段'
     }
+    lastJd.value = payload.jobDescription
   } catch (e) { message.error((e as Error).message) }
   finally { busy.value = '' }
 }
@@ -61,6 +67,7 @@ async function accept(item: typeof edits.value[number]) {
       </a-space>
     </aside>
     <section>
+      <a-alert v-if="jdChanged" type="info" message="岗位描述已变更，点击重新体检或改写以更新结果" />
       <a-empty v-if="!report && !edits.length && !note" description="输入 JD，查看当前简历的岗位匹配情况" />
       <article v-if="report">
         <a-progress type="circle" :size="88" :percent="report.atsScore" :format="(n?: number) => n + ' 分'" />

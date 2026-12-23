@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from time import perf_counter
 from uuid import uuid4
 
@@ -34,7 +35,10 @@ async def structured(name, schema, data, user_llm):
     prompt = prompts.get(name).render(schema=json.dumps(schema.model_json_schema(), ensure_ascii=False))
     messages = [dict(role='system', content=prompt),
                 dict(role='user', content=json.dumps(data, ensure_ascii=False))]
-    return schema.model_validate(await get_llm_gateway().complete_json(messages, user_llm))
+    result = await get_llm_gateway().complete_json(
+        messages, user_llm, response_format={'type': 'json_object'},
+    )
+    return schema.model_validate(result)
 
 
 async def retrieve(jd, enabled):
@@ -52,13 +56,15 @@ async def diagnose(req):
     if req.enableLlm and resolve_llm_config(req.userLlm).ready:
         try:
             result = await structured('diagnose', Evidence, req.model_dump(exclude={'userLlm'}), req.userLlm)
-            fields = list(ats_engine.sections(req.resumeData))
+            # 只忽略排版空白，引用仍须来自同一分区的单个字段。
+            fields = [(section, re.sub(r'\s+', '', value))
+                      for section, value in ats_engine.sections(req.resumeData)]
             for row in result.evidenceMappings:
                 if row.matchLevel == 'missing':
                     row.matchedQuote = ''
-                elif not row.matchedQuote.strip() or not any(
-                    row.section == section and row.matchedQuote in value for section, value in fields
-                ):
+                    continue
+                quote = re.sub(r'\s+', '', row.matchedQuote)
+                if not quote or not any(section == row.section and quote in value for section, value in fields):
                     raise ValueError('引用未匹配')
             evidence, advice, reason = result.evidenceMappings, result.overallAdvice, ''
         except (AppError, ValueError):

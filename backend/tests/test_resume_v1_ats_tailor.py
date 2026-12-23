@@ -46,3 +46,20 @@ def test_online(monkeypatch):
     diff = client.post(url + 'tailor', json=payload).json()['diffs'][0]
     assert diff['before'] == '开发 C++ 服务' and '300%' in diff['warnings']
     assert mock.complete_json.await_count == 3
+
+
+@pytest.mark.parametrize('quote,section,provider', [
+    ('开发C++\n 服务', 'projects', 'llm'),
+    ('开发 C++ 服务', 'summary', 'rule-only'),
+    ('开发 C++ 服务提升 300%', 'projects', 'rule-only'),
+    (' \n ', 'projects', 'rule-only'),
+])
+def test_diagnose_quote(monkeypatch, quote, section, provider):
+    gateway = AsyncMock()
+    monkeypatch.setattr(jd_tailor_service, 'get_llm_gateway', lambda: gateway)
+    gateway.complete_json.return_value = dict(overallAdvice='建议', evidenceMappings=[dict(
+        jdRequirement='C++', matchedQuote=quote, section=section, matchLevel='strong', gapAdvice='')])
+    payload = dict(body, userLlm=dict(apiUrl='https://example.org', apiKey='test', model='m'))
+    result = TestClient(app).post(url + 'diagnose', json=payload).json()
+    assert result['meta']['provider'] == provider
+    assert gateway.complete_json.await_args.kwargs['response_format'] == {'type': 'json_object'}
