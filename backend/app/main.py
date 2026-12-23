@@ -14,6 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from app.config import settings
+from app.core.errors import RequestIDMiddleware, register_exception_handlers
+from app.core.llm_gateway import close_llm_gateway
 from app.middleware import AuthMiddleware, RateLimitMiddleware
 from app.routes import admin, auth, chat, export, health, knowledge_base, llm_config, profiles, resume, templates
 
@@ -48,6 +50,7 @@ async def lifespan(app: FastAPI):
 
     from app.services.llm_client import close_client
 
+    await close_llm_gateway()
     await close_client()
 
 
@@ -68,7 +71,10 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
+app.add_middleware(RequestIDMiddleware)
+register_exception_handlers(app)
 
 app.include_router(health.router, prefix="/api", tags=["Health"])
 app.include_router(auth.router, prefix="/api", tags=["Auth"])
