@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { resumeDataFromStore } from '../../../utils/resumeMapper'
 import { ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
+import { useProfileStore } from '../../../store/useProfileStore'
 import { useResumeStore } from '../../../store'
 import { useChatPresets } from '../../../composables/useChatPresets'
 import { useResumeDiff, applyDiffItemToStore } from '../../../composables/useResumeDiff'
@@ -8,6 +10,7 @@ import { diagnoseResume, tailorResume } from '../../../api/ats'
 import type { ResumeDiagnoseResponse } from '../../../types/ats'
 
 const store = useResumeStore()
+const profiles = useProfileStore()
 const { presets } = useChatPresets()
 const { edits, reset } = useResumeDiff()
 const jd = ref('')
@@ -19,8 +22,7 @@ watch(jd, () => { report.value = undefined; reset([]); note.value = '' })
 async function run(action: 'diagnose' | 'tailor') {
   if (jd.value.trim().length < 20) return message.warning('请至少填写 20 个字符的岗位描述')
   busy.value = action
-  const { personalInfo, education, skills, projects, workExperience, honors, summary } = store
-  const resumeData = { personalInfo, education, skills, projects, workExperience, honors, summary }
+  const resumeData = resumeDataFromStore(store)
   const payload = { jobDescription: jd.value.trim(), resumeData }
   try {
     reset([])
@@ -35,11 +37,13 @@ async function run(action: 'diagnose' | 'tailor') {
   } catch (e) { message.error((e as Error).message) }
   finally { busy.value = '' }
 }
-function accept(item: typeof edits.value[number]) {
+async function accept(item: typeof edits.value[number]) {
   if (!applyDiffItemToStore(store, item)) return message.warning('请填写模板，或在原文变化后重新改写')
   store.saveToLocalStorage()
   item.state = 'accepted'
-  message.success('已写入编辑器')
+  await profiles.flushSave()
+  if (profiles.saveState === 'error') message.warning('已写入编辑器，云端同步失败')
+  else message.success('已写入编辑器')
 }
 </script>
 

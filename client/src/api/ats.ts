@@ -1,4 +1,4 @@
-import { apiClient, getUserLlm } from './agentAPI'
+import { apiClient, getUserLlm } from './http'
 import type { ResumeDiagnoseRequest, ResumeDiagnoseResponse, ResumeTailorRequest, ResumeTailorResponse } from '../types/ats'
 
 export async function diagnoseResume(payload: ResumeDiagnoseRequest) {

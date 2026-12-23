@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { message } from 'ant-design-vue';
 import { computed, onMounted } from 'vue';
 import { theme } from 'ant-design-vue';
 import Header from "./components/Header/index.vue";
@@ -14,6 +15,17 @@ const { start: startHealthPolling } = useBackendHealth();
 // 页面加载时初始化
 onMounted(async () => {
   const resumeStore = useResumeStore();
+  resumeStore.$onAction(({ name, after }) => {
+    after(result => {
+      if (name === 'importData') result ? message.success('数据导入成功！') : message.error('数据解析失败，请检查文件格式！')
+      if (name === 'exportData' && result) message.success('数据导出成功')
+      if (name === 'clearData') message.success('数据已清空')
+      if (name === 'autoFillData') {
+        if (result) message.success('数据已自动填充')
+        else message.error('加载数据失败')
+      }
+    })
+  })
   await resumeStore.initCheck();
   settingsStore.initTheme();
   startHealthPolling();

@@ -1,4 +1,4 @@
-import { apiClient, getWorkerAuthContext, getUserLlm } from './agentAPI'
+import { normalizeApiError, apiClient, getWorkerAuthContext, getUserLlm } from './http'
 import type { InterviewSessionMeta, InterviewSessionDetail, InterviewCreateRequest, InterviewReport } from '../types/interview'
 
 const base = '/v1/interviews'
@@ -47,7 +47,7 @@ export async function answerInterview(id: string, answer: string, signal: AbortS
   })
   if (!response.ok || !response.body) {
     const error = await response.json().catch(() => ({}))
-    throw new Error(typeof error.detail === 'string' ? error.detail : '无法提交回答')
+    throw normalizeApiError(response.status, error, '无法提交回答', response.headers.get('x-request-id') ?? undefined)
   }
   await parseInterviewSse(response.body, emit)
 }

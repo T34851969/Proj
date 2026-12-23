@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { resumeDataFromStore } from '../../../utils/resumeMapper'
 import InterviewHistoryDrawer from './InterviewHistoryDrawer.vue'
 import InterviewReportCard from './InterviewReportCard.vue'
 import { useInterviewSession } from '../../../composables/useInterviewSession'
@@ -152,10 +153,9 @@ const choose = async (isExtend: boolean) => {
     if (jd.value.trim().length < 10 || (!whole.value && !resumeProject.value.trim())) {
       return antdMessage.warning('请填写至少 10 字的 JD，并选择整份简历或填写经历')
     }
-    const { personalInfo, education, skills, projects, workExperience, honors, summary } = store
     isLoading.value = true
     const ok = await interview.start({ jobDescription: jd.value.trim(), style: style.value,
-      resumeData: whole.value ? { personalInfo, education, skills, projects, workExperience, honors, summary } : null,
+      resumeData: whole.value ? resumeDataFromStore(store) : null,
       focusExperience: whole.value ? '' : resumeProject.value })
     isLoading.value = false
     if (ok) userChoose.value = false

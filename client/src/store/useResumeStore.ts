@@ -2,7 +2,7 @@
 import { defineStore } from 'pinia';
 import { resumeTemplate } from '../data/resumeDataTemplate.ts';
 import { normalizeSectionOrder } from '../constants/sectionOrder';
-import { message } from 'ant-design-vue';
+import { applyGeneratedResumeData, nextIdFromGeneratedResume } from '../utils/resumeMapper'
 import { saveBlob } from '../utils/download';
 // 定义类型
 import type {
@@ -12,18 +12,6 @@ import type {
 } from '../types/resume';
 import type { ProfileSnapshot } from '../types/profile';
 import type { GeneratedResumeData } from '../types/agent';
-
-function nextIdFromGeneratedResume(resumeData: GeneratedResumeData) {
-  const allIds = [
-    ...resumeData.education.map(item => item.id),
-    ...resumeData.workExperience.map(item => item.id),
-    ...resumeData.skills.map(item => item.id),
-    ...resumeData.projects.map(item => item.id),
-    ...resumeData.honors.map(item => item.id)
-  ].filter((id) => typeof id === 'number' && !Number.isNaN(id));
-
-  return allIds.length > 0 ? Math.max(...allIds) + 1 : 1;
-}
 
 export const useResumeStore = defineStore('resume', {
   state: (): ResumeState => {
@@ -78,23 +66,18 @@ export const useResumeStore = defineStore('resume', {
       const blob = new Blob([dataStr], { type: "application/json" });
       // 浏览器走 <a download>;桌面端(WebView2)走原生保存对话框
       const saved = await saveBlob(blob, "resume_data.json");
-      if (saved) message.success('数据导出成功');
+      return saved
     },
     // 导入数据
-    importData(file: File) {
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        try {
-          const jsonData = JSON.parse(event.target?.result as string);
-          this.$state = jsonData; // 直接覆盖 Pinia 状态
-          this.ensureAgentConfig(); // 旧导出文件可能缺 agentConfig
-          this.saveToLocalStorage(); // 保存到 localStorage
-          message.success('数据导入成功！');
-        } catch (error) {
-          message.error('数据解析失败，请检查文件格式！');
-        }
-      };
-      reader.readAsText(file);
+    async importData(file: File) {
+      try {
+        this.$state = JSON.parse(await file.text())
+        this.ensureAgentConfig()
+        this.saveToLocalStorage()
+        return true
+      } catch {
+        return false
+      }
     },
     // 清空
     clearData() {
@@ -102,7 +85,6 @@ export const useResumeStore = defineStore('resume', {
       Object.assign(this.$state, JSON.parse(JSON.stringify(resumeTemplate))); // 彻底重置数据
       this.currentId = 1; // 重置 ID 计数
       this.saveToLocalStorage(); // 更新 localStorage
-      message.success('数据已清空');
     },
     // 自动填充数据
     async autoFillData() {
@@ -112,9 +94,9 @@ export const useResumeStore = defineStore('resume', {
         this.$state = { ...data, isFirstVisit: false }; // 保持 isFirstVisit
         this.ensureAgentConfig(); // 示例数据不含 agentConfig,补默认值
         this.saveToLocalStorage();
-        message.success('数据已自动填充');
+        return true
       } catch (error) {
-        message.error('加载数据失败');
+        return false
       }
     },
     // 整体替换 $state 后兜底:agentConfig 缺失/不完整时补默认值
@@ -197,17 +179,9 @@ export const useResumeStore = defineStore('resume', {
     },
 
     applyGeneratedResume(generated: GeneratedResumeData) {
-      this.personalInfo = generated.personalInfo;
-      this.education = generated.education;
-      this.workExperience = generated.workExperience;
-      this.skills = generated.skills;
-      this.projects = generated.projects;
-      this.honors = generated.honors;
-      this.summary = generated.summary;
-      this.currentId = nextIdFromGeneratedResume(generated);
+      Object.assign(this, applyGeneratedResumeData(generated))
       this.sectionOrder = normalizeSectionOrder(this.sectionOrder);
       this.saveToLocalStorage();
-      message.success('已将智能生成结果应用到当前简历');
     },
 
     // 载入一份简历档案快照:整档替换内容与设置,缺省字段回退模板默认值
