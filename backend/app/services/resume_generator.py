@@ -7,7 +7,7 @@ import logging
 import re
 from typing import Any, Dict, List, Tuple
 
-from app.config import settings
+from app.core.config_resolver import resolve_llm_config
 from app.models.schemas import (
     EducationItem,
     GeneratedResumeData,
@@ -22,7 +22,7 @@ from app.models.schemas import (
     SkillItem,
     WorkExperienceItem,
 )
-from app.services.llm_client import call_openai_compatible
+from app.core.llm_gateway import get_llm_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ def _summarize_knowledge(references: List[dict]) -> str:
 def _build_prompt_payload(input_data: ResumeGenerateRequest, template: PromptTemplate, references: List[dict]) -> dict:
     return {
         "template": template.model_dump(),
-        "studentProfile": input_data.model_dump(),
+        "studentProfile": input_data.model_dump(exclude={"userLlm"}),
         "knowledgeReferences": [
             {
                 "documentName": ref["documentName"],
@@ -105,15 +105,13 @@ async def _call_llm_with(
     user_prompt = json.dumps(_build_prompt_payload(input_data, template, references), ensure_ascii=False, indent=2)
 
     user_llm_cfg = getattr(input_data, "userLlm", None)
-    if user_llm_cfg is None and (not settings.llm_api_url or not settings.llm_api_key):
+    if not resolve_llm_config(user_llm_cfg).ready:
         return None, "LLM 未配置"
 
     try:
-        result = await call_openai_compatible(
-            system_prompt, user_prompt,
-            api_url=user_llm_cfg.apiUrl if user_llm_cfg else None,
-            api_key=user_llm_cfg.apiKey if user_llm_cfg else None,
-            model=user_llm_cfg.model if user_llm_cfg else None,
+        result = await get_llm_gateway().complete_json(
+            [dict(role='system', content=system_prompt), dict(role='user', content=user_prompt)],
+            user_llm_cfg, temperature=0.4, response_format={'type': 'json_object'},
         )
     except Exception as exc:
         logger.warning("LLM call failed, falling back to local generation: %s", exc)
@@ -314,10 +312,14 @@ async def generate_resume(
     llm_result, fallback_reason = await _call_llm_with(input_data, template, references,
                                                        getattr(input_data, "userLlm", None))
 
-    if llm_result:
-        resume_data = _normalize_llm_result(llm_result)
-        provider = "llm"
-    else:
+    try:
+        if llm_result:
+            resume_data = _normalize_llm_result(llm_result)
+            provider = "llm"
+    except (TypeError, ValueError, AttributeError):
+        llm_result = None
+        fallback_reason = "模型输出字段格式异常"
+    if not llm_result:
         resume_data = _generate_local(input_data, template, references)
         provider = "local-fallback"
 

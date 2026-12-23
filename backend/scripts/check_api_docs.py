@@ -19,7 +19,7 @@ C. Schema field parity — every Pydantic model that API.md declares as a
    TypeScript interface in 附录 A must have exactly the same field names on
    both sides (order-independent, nullability-independent).
 
-D. Coverage — every Pydantic model in ``app/models/schemas.py`` must either be
+D. Coverage — every Pydantic model in ``app/models/schemas/`` must either be
    declared as a TS interface in API.md, or be listed in ``TABLE_DOCUMENTED``
    below with the section that documents it field-by-field as a markdown table.
    Adding a model therefore forces a conscious decision instead of a silent
@@ -48,7 +48,7 @@ REQ_CONTRACT = ROOT / "backend" / "requirements-contract.txt"
 
 # Models documented as markdown tables instead of TS interfaces (request bodies
 # that read better as a field/constraint table). Keep this list in sync by hand;
-# check D fails if a new model appears in schemas.py and is in neither place.
+# check D fails if a new model appears in the schemas package and is in neither place.
 TABLE_DOCUMENTED = {
     "RegisterRequest": "§3",
     "LoginRequest": "§3",
@@ -103,22 +103,29 @@ def collect_response_models() -> set[str]:
     return {n for n in names if n and n != "NoneType"}
 
 
-def collect_schemas() -> dict[str, set[str]]:
-    """Every Pydantic model in schemas.py → its declared field names."""
+def schema_classes():
     import inspect
-
+    import pkgutil
+    from importlib import import_module
     from pydantic import BaseModel
-
     from app.models import schemas
 
-    out: dict[str, set[str]] = {}
-    for name, obj in vars(schemas).items():
-        if not inspect.isclass(obj) or not issubclass(obj, BaseModel) or obj is BaseModel:
-            continue
-        if obj.__module__ != schemas.__name__:
-            continue
-        out[name] = set(obj.model_fields)
-    return out
+    modules = [schemas, *(import_module(info.name) for info in
+                         pkgutil.walk_packages(schemas.__path__, schemas.__name__ + '.'))]
+    for module in modules:
+        for obj in vars(module).values():
+            if (inspect.isclass(obj) and issubclass(obj, BaseModel)
+                    and obj.__module__ == module.__name__):
+                yield obj
+
+
+def collect_schemas() -> dict[str, set[str]]:
+    return {cls.__name__: set(cls.model_fields) for cls in schema_classes()}
+
+
+def domain_counts():
+    from collections import Counter
+    return Counter(cls.__module__.split('.')[-1] for cls in schema_classes())
 
 
 def pinned_versions(path: Path) -> dict[str, str]:
@@ -233,6 +240,12 @@ def main() -> int:
     md = API_MD.read_text(encoding="utf-8")
 
     problems: list[str] = []
+
+    errors = section_text(md, "### /api/v1/* 错误响应")
+    for field in ('code', 'requestId', 'detail'):
+        if not re.search(rf"\b{field}\b", errors):
+            problems.append(f"[F] 缺少 v1 错误响应字段 {field}")
+    print('领域模型统计', dict(domain_counts()))
 
     # A. route parity
     live_routes = collect_routes()

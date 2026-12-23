@@ -14,8 +14,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from app.config import settings
+from app.core.errors import RequestIDMiddleware, register_exception_handlers
+from app.core.llm_gateway import close_llm_gateway
 from app.middleware import AuthMiddleware, RateLimitMiddleware
-from app.routes import admin, auth, chat, export, health, knowledge_base, llm_config, profiles, resume, templates
+from app.routes import admin, auth, chat, export, health, interviews_v1, knowledge_base, llm_config, profiles, resume, resume_v1, templates
 
 
 @asynccontextmanager
@@ -44,11 +46,10 @@ async def lifespan(app: FastAPI):
     await loop.run_in_executor(None, template_market_store.init_db)
     embedding_service.warmup_async()
 
-    yield
-
-    from app.services.llm_client import close_client
-
-    await close_client()
+    try:
+        yield
+    finally:
+        await close_llm_gateway()
 
 
 app = FastAPI(
@@ -68,12 +69,17 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-ID"],
 )
+app.add_middleware(RequestIDMiddleware)
+register_exception_handlers(app)
 
+app.include_router(interviews_v1.router, prefix="/api")
 app.include_router(health.router, prefix="/api", tags=["Health"])
 app.include_router(auth.router, prefix="/api", tags=["Auth"])
 app.include_router(templates.router, prefix="/api", tags=["Templates"])
 app.include_router(knowledge_base.router, prefix="/api", tags=["Knowledge Base"])
+app.include_router(resume_v1.router, prefix="/api")
 app.include_router(resume.router, prefix="/api", tags=["Resume Generation"])
 app.include_router(export.router, prefix="/api", tags=["Export"])
 app.include_router(chat.router, prefix="/api", tags=["Chat Proxy"])

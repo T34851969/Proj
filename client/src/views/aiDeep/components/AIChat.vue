@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { ref, nextTick, computed, inject, type Ref } from "vue";
+import { resumeDataFromStore } from '../../../utils/resumeMapper'
+import InterviewHistoryDrawer from './InterviewHistoryDrawer.vue'
+import InterviewReportCard from './InterviewReportCard.vue'
+import { useInterviewSession } from '../../../composables/useInterviewSession'
+import { useResumeStore } from '../../../store'
+import type { InterviewSessionMeta } from '../../../types/interview'
+import { watch, ref, nextTick, computed, inject, type Ref } from "vue";
 import { message as antdMessage } from "ant-design-vue";
 import {
   FileSearchOutlined,
@@ -28,22 +34,24 @@ const isLoading = ref(false);
 const userChoose = ref<boolean | undefined>(undefined);
 const inputText = ref("");
 const messages = ref<ChatMessage[]>([]);
-const end = ref(false);
-const interviewResult = ref("");
-const interviewResultScore = ref(0);
+const interview = useInterviewSession()
+const { session, transcript, last, history, drawer } = interview
+const style = inject<Ref<InterviewSessionMeta['style']>>('interviewStyle')!
+const whole = inject<Ref<boolean>>('useWholeResume')!
+const store = useResumeStore()
+const end = computed(() => Boolean(session.value?.report || last.value?.action === 'wrap_up'))
+const conversation = computed<ChatMessage[]>(() => session.value ? transcript.value : messages.value)
 
 // 用于支持「停止生成」与「重置对话」时丢弃在飞流回调
 let activeRequestId = 0;
 
 const hasStarted = computed(() => userChoose.value !== undefined && userChoose.value !== null);
 const visibleMessages = computed(() =>
-  messages.value
+  conversation.value
     .map((msg, idx) => ({ msg, idx }))
     .filter(({ msg }) => msg.role !== "system")
 );
-const canEndInterview = computed(
-  () => userChoose.value === false && visibleMessages.value.length >= 4 && !end.value
-);
+const canEndInterview = computed(() => session.value && !session.value.report)
 const canSend = computed(
   () => Boolean(inputText.value.trim()) && hasStarted.value && !isLoading.value && !end.value
 );
@@ -141,12 +149,20 @@ const runDialogueRequest = async () => {
 // 选择「经历深挖」或「模拟面试」
 const choose = async (isExtend: boolean) => {
   if (isLoading.value) return;
-  userChoose.value = isExtend;
-  messages.value = [];
-  end.value = false;
-  interviewResult.value = "";
-  interviewResultScore.value = 0;
-
+  if (!isExtend) {
+    if (jd.value.trim().length < 10 || (!whole.value && !resumeProject.value.trim())) {
+      return antdMessage.warning('请填写至少 10 字的 JD，并选择整份简历或填写经历')
+    }
+    isLoading.value = true
+    const ok = await interview.start({ jobDescription: jd.value.trim(), style: style.value,
+      resumeData: whole.value ? resumeDataFromStore(store) : null,
+      focusExperience: whole.value ? '' : resumeProject.value })
+    isLoading.value = false
+    if (ok) userChoose.value = false
+    return
+  }
+  userChoose.value = true
+  messages.value = []
   if (isExtend) {
     messages.value.push({
       role: "system",
@@ -157,18 +173,7 @@ const choose = async (isExtend: boolean) => {
       role: "user",
       content: `您好，请读取我的这段项目/工作经历以及岗位jd！${"```resume" + resumeProject.value + " ```"}  ${"```岗位jd" + jd.value + " ```"}`,
     });
-  } else {
-    messages.value.push({
-      role: "system",
-      content:
-        "你是一个AI面试官，请根据用户输入的岗位jd以及工作/项目经历进行深度的项目拷打，你可以通过查看我的岗位jd和我的经历不断询问我问题，可以适当沿着项目延申询问或者深挖项目，可以追问我。你是主导者，要主导本次对话，不断向我进行面试提问，尽量一次只提问一个问题，然后用户回复后可以接着追问或者另外从另一个方面进行提问。",
-    });
-    messages.value.push({
-      role: "user",
-      content: `面试官，您好，请读取我的这段项目/工作经历以及岗位jd！${"```resume" + resumeProject.value + " ```"}  ${"```岗位jd" + jd.value + " ```"}`,
-    });
   }
-
   await scrollToBottom();
   await runDialogueRequest();
 };
@@ -176,6 +181,12 @@ const choose = async (isExtend: boolean) => {
 const sendMessage = async () => {
   const text = inputText.value.trim();
   if (!text || !canSend.value) return;
+  if (session.value) {
+    isLoading.value = true
+    if (await interview.answer(text)) inputText.value = ''
+    isLoading.value = false
+    return
+  }
   messages.value.push({ role: "user", content: text });
   inputText.value = "";
   await scrollToBottom();
@@ -191,6 +202,7 @@ const handleInputKeydown = (e: KeyboardEvent) => {
 
 // 停止当前流式输出
 const stopGenerating = () => {
+  if (!userChoose.value) return interview.stop()
   activeRequestId++;
   isLoading.value = false;
   const last = messages.value[messages.value.length - 1];
@@ -209,59 +221,30 @@ const retryLast = async () => {
   await runDialogueRequest();
 };
 
-// 结束面试并获取评分
-const endInterview = async () => {
-  if (isLoading.value) return;
-  end.value = true;
-  const requestId = ++activeRequestId;
-  isLoading.value = true;
-
-  const evalMessages: DialogueHistory = [
-    ...buildApiHistory(messages.value),
-    {
-      role: "user",
-      content:
-        "好的，结束面试了，满分100分的话给我一个客观的分数用```分数```包裹，例如```40```，另外你帮我总结一下我的面试情况，告诉我将来哪些地方可以加强，以及我在面试中的优点和不足的地方。你返回的内容不要出现markdown语法，直接换行序号分点就行。",
-    },
-  ];
-
-  try {
-    await sendToQwenAIDialogue(evalMessages, (responseText, _isComplete, error) => {
-      if (requestId !== activeRequestId) return;
-      if (error) {
-        interviewResult.value = responseText;
-        return;
-      }
-      let body = responseText;
-      const match = body.match(/```\s*([\s\S]*?)```/);
-      if (match) {
-        const parsed = parseInt(match[1].trim(), 10);
-        if (!Number.isNaN(parsed)) interviewResultScore.value = parsed;
-        body = body.replace(/```[\s\S]*?```/g, "");
-      }
-      interviewResult.value = body;
-      scrollToBottom();
-    });
-  } catch (err) {
-    if (requestId !== activeRequestId) return;
-    console.error("AI 评估失败:", err);
-    interviewResult.value = "面试评估生成失败，请稍后重试。";
-  } finally {
-    if (requestId === activeRequestId) {
-      isLoading.value = false;
-      scrollToBottom();
-    }
+watch(transcript, scrollToBottom)
+async function endInterview() {
+  isLoading.value = true
+  await interview.finish()
+  isLoading.value = false
+  await scrollToBottom()
+}
+async function resumeInterview(id: string) {
+  if (await interview.load(id)) {
+    inputText.value = ''
+    userChoose.value = false
+    await scrollToBottom()
   }
-};
+}
+async function removeInterview(id: string) {
+  if (await interview.remove(id) && !session.value && userChoose.value === false) restart()
+}
 
 // 重置对话（随时可重开或切换模式）
 const restart = () => {
   activeRequestId++;
   isLoading.value = false;
   messages.value = [];
-  end.value = false;
-  interviewResult.value = "";
-  interviewResultScore.value = 0;
+  session.value = undefined
   userChoose.value = undefined;
   inputText.value = "";
 };
@@ -278,6 +261,7 @@ const restart = () => {
         </a-tag>
       </div>
       <div class="toolbar-right">
+        <a-button size="small" :disabled="isLoading" @click="interview.browse">历史记录</a-button>
         <a-button
           v-if="canEndInterview"
           type="primary"
@@ -289,7 +273,7 @@ const restart = () => {
           结束并评分
         </a-button>
         <a-popconfirm
-          v-if="hasStarted"
+          v-if="hasStarted && !isLoading"
           title="确定清空当前对话并重新选择模式吗？"
           ok-text="重置"
           cancel-text="取消"
@@ -303,6 +287,12 @@ const restart = () => {
       </div>
     </div>
 
+    <InterviewHistoryDrawer v-model:open="drawer" :items="history" @load="resumeInterview" @remove="removeInterview" />
+    <div v-if="session && last" style="padding: 6px 18px">
+      第 {{ last.topicIndex + 1 }}/{{ session.maxQuestions }} 题
+      <a-tag color="blue">{{ session.report ? '已完成' : last.action === 'follow_up' ? '追问 ' + last.followUpDepth : last.action === 'wrap_up' ? '收尾' : '主问题' }}</a-tag>
+      <a-progress :percent="100 * (last.topicIndex + 1) / session.maxQuestions" :show-info="false" />
+    </div>
     <!-- 聊天内容区 -->
     <div class="chat-history" ref="chatHistoryRef">
       <!-- 未开始：空状态模式选择卡片 -->
@@ -381,20 +371,7 @@ const restart = () => {
           </div>
         </div>
 
-        <!-- 面试评估结果 -->
-        <div v-if="end" class="interview-result">
-          <a-badge-ribbon
-            :text="'AI评分：' + interviewResultScore + '分'"
-            :color="interviewResultScore >= 60 ? 'green' : 'red'"
-          >
-            <a-card title="AI 评估面试结果" size="small" class="result-card">
-              <div class="message-text result-content" v-html="safeMarked(interviewResult)"></div>
-            </a-card>
-          </a-badge-ribbon>
-          <div style="margin-top: 14px;">
-            <a-button type="primary" :disabled="isLoading" @click="restart">重新开始</a-button>
-          </div>
-        </div>
+        <InterviewReportCard v-if="session?.report" :report="session.report" />
       </template>
     </div>
 
@@ -446,6 +423,7 @@ const restart = () => {
 
 /* 顶部轻工具栏 */
 .chat-toolbar {
+  flex-wrap: wrap;
   display: flex;
   align-items: center;
   justify-content: space-between;

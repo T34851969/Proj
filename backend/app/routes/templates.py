@@ -17,7 +17,7 @@ from app.models.schemas import (
     TemplateUpdateRequest,
     TemplateUsageResponse,
 )
-from app.routes.admin import _require_admin
+from app.deps import require_admin
 from app.services import template_market_store as store
 from app.services import usage_store
 from app.services.template_service import load_templates
@@ -114,17 +114,12 @@ async def record_template_use(template_id: str, request: Request):
 # 模板市场:运营管理接口(登录 + admin,不受 AUTH_MODE=optional 绕过)
 # ---------------------------------------------------------------------------
 
-def _admin(request: Request) -> dict:
-    """依赖注入形式的鉴权:先于请求体校验执行,匿名者拿到 401 而不是 422。"""
-    return _require_admin(request)
-
-
 def _validation_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=str(exc))
 
 
 @router.get("/admin/templates", response_model=list[ResumeTemplate])
-async def admin_list_templates(admin: dict = Depends(_admin)):
+async def admin_list_templates(admin: dict = Depends(require_admin)):
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         None, lambda: store.list_templates(include_unpublished=True)
@@ -132,7 +127,7 @@ async def admin_list_templates(admin: dict = Depends(_admin)):
 
 
 @router.post("/admin/templates", response_model=ResumeTemplate, status_code=201)
-async def admin_create_template(payload: TemplateCreateRequest, admin: dict = Depends(_admin)):
+async def admin_create_template(payload: TemplateCreateRequest, admin: dict = Depends(require_admin)):
     loop = asyncio.get_running_loop()
     try:
         created = await loop.run_in_executor(None, store.create_template, payload.model_dump())
@@ -143,7 +138,7 @@ async def admin_create_template(payload: TemplateCreateRequest, admin: dict = De
 
 
 @router.put("/admin/templates/{template_id}", response_model=ResumeTemplate)
-async def admin_update_template(template_id: str, payload: TemplateUpdateRequest, admin: dict = Depends(_admin)):
+async def admin_update_template(template_id: str, payload: TemplateUpdateRequest, admin: dict = Depends(require_admin)):
     loop = asyncio.get_running_loop()
     changes = payload.model_dump(exclude_unset=True)
     try:
@@ -159,7 +154,7 @@ async def admin_update_template(template_id: str, payload: TemplateUpdateRequest
 
 
 @router.delete("/admin/templates/{template_id}")
-async def admin_delete_template(template_id: str, admin: dict = Depends(_admin)):
+async def admin_delete_template(template_id: str, admin: dict = Depends(require_admin)):
     loop = asyncio.get_running_loop()
     try:
         removed = await loop.run_in_executor(None, store.delete_template, template_id)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from app.models.schemas import (
     KnowledgeBaseConfig,
@@ -17,12 +17,13 @@ from app.models.schemas import (
     KnowledgeDocumentCreate,
 )
 from app.services import knowledge_base as kb_service
-from app.services.document_parser import parse_file
+from app.services.document_parser import parse_file, parsers
+from app.deps import require_kb_admin
 
 router = APIRouter()
 
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # 20MB
-ALLOWED_EXTENSIONS = (".docx", ".pdf", ".txt", ".md")
+
 
 
 @router.get("/knowledge-base/config", response_model=KnowledgeBaseConfig)
@@ -31,7 +32,7 @@ async def get_knowledge_base_config():
     return await loop.run_in_executor(None, kb_service.get_config)
 
 
-@router.put("/knowledge-base/config", response_model=KnowledgeBaseConfig)
+@router.put("/knowledge-base/config", dependencies=[Depends(require_kb_admin)], response_model=KnowledgeBaseConfig)
 async def update_knowledge_base_config(payload: KnowledgeBaseConfigUpdate):
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
@@ -41,13 +42,13 @@ async def update_knowledge_base_config(payload: KnowledgeBaseConfigUpdate):
     )
 
 
-@router.post("/knowledge-base/documents/upload", response_model=KnowledgeDocument, status_code=201)
+@router.post("/knowledge-base/documents/upload", dependencies=[Depends(require_kb_admin)], response_model=KnowledgeDocument, status_code=201)
 async def upload_knowledge_document(file: UploadFile = File(...)):
     if not file.filename:
         raise HTTPException(status_code=400, detail="缺少文件名")
 
     lower_name = file.filename.lower()
-    if not lower_name.endswith(ALLOWED_EXTENSIONS):
+    if not parsers.get(lower_name):
         raise HTTPException(
             status_code=400,
             detail="不支持的文件格式，仅支持 .docx / .pdf / .txt / .md",
@@ -86,7 +87,7 @@ async def get_knowledge_documents():
     return await loop.run_in_executor(None, kb_service.get_documents)
 
 
-@router.post("/knowledge-base/documents", response_model=KnowledgeDocument, status_code=201)
+@router.post("/knowledge-base/documents", dependencies=[Depends(require_kb_admin)], response_model=KnowledgeDocument, status_code=201)
 async def create_knowledge_document(payload: KnowledgeDocumentCreate):
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
@@ -98,7 +99,7 @@ async def create_knowledge_document(payload: KnowledgeDocumentCreate):
     )
 
 
-@router.delete("/knowledge-base/documents/{document_id}")
+@router.delete("/knowledge-base/documents/{document_id}", dependencies=[Depends(require_kb_admin)])
 async def delete_knowledge_document(document_id: str):
     loop = asyncio.get_running_loop()
     removed = await loop.run_in_executor(

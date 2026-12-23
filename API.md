@@ -84,6 +84,10 @@
 
 ---
 
+### /api/v1/* 错误响应
+
+业务错误、参数校验、鉴权和限流错误统一返回 JSON。detail 为错误说明，code 为机器可读字符串，requestId 与响应头 X-Request-ID 一致。参数错误为 422，未登录为 401，权限不足为 403，资源不存在为 404，状态冲突为 409，超限为 429。原有接口保留原校验响应格式。
+
 ## 1. 接口总览
 
 | 方法 | 路径 | 权限 | 说明 |
@@ -95,6 +99,14 @@
 | POST | `/api/auth/logout` | 登录 | 登出（吊销当前令牌） |
 | GET | `/api/auth/me` | 登录 | 当前身份 |
 | POST | `/api/auth/change-password` | 登录 | 修改自己的密码 |
+| POST | `/api/v1/resume/diagnose` | 登录 | JD 体检（限流） |
+| POST | `/api/v1/resume/tailor` | 登录 | 字段改写（限流） |
+| POST | `/api/v1/interviews` | 登录 | 创建 |
+| GET | `/api/v1/interviews` | 登录 | 历史 |
+| GET | `/api/v1/interviews/{session_id}` | 登录 | 详情 |
+| DELETE | `/api/v1/interviews/{session_id}` | 登录 | 删除 |
+| POST | `/api/v1/interviews/{session_id}/turns` | 登录 | 回答 |
+| POST | `/api/v1/interviews/{session_id}/finish` | 登录 | 复盘 |
 | POST | `/api/generate-resume` | 登录 | 生成简历（限流） |
 | POST | `/api/export-resume/docx` | 登录 | 导出 Word |
 | POST | `/api/chat` | 登录 | AI 对话，SSE 流式（限流） |
@@ -151,11 +163,11 @@
 | --- | --- | --- |
 | `ok` | 恒 `true` | 进程存活即真 |
 | `now` | ISO 8601 | 服务端当前时间 |
-| `provider` | `llm-configured` / `local-fallback` | `.env` 里 `LLM_API_URL` 与 `LLM_API_KEY` 是否同时非空 |
+| `provider` | `llm-configured` / `local-fallback` | 在线配置与环境配置解析后 URL 和 Key 是否同时非空 |
 | `embedding` | `ready` / `loading` / `unavailable: <原因>` / `not-installed` | 本地嵌入模型状态 |
 | `auth` | `enabled` / `disabled` | **仅反映旧版 `ACCESS_CODE` 是否设置**，与 `AUTH_MODE` 无关 |
 
-> `provider` 只看 `.env` 里的两个变量；运营者在界面保存的在线配置（`runtime.sqlite3`）**不会**让它变成 `llm-configured`。判断"实际能不能用 AI"请以 `POST /api/generate-resume` 返回的 `meta.provider`，或 `GET /api/llm-config` 的 `hasKey` 为准。
+> provider 按运行时配置优先、环境配置兜底的顺序检查 URL 和 Key。保存或清除配置后立即生效，连通性由模型测试接口验证。
 
 ---
 
@@ -342,7 +354,7 @@ data: [DONE]
 
 | 码 | detail | 触发 |
 | --- | --- | --- |
-| 502 | `服务端未配置模型接口,可在「我的」中改用自带 Key 模式` | 无 `userLlm` 且 `.env` 未配 `LLM_API_URL`/`LLM_API_KEY` |
+| 502 | `服务端未配置模型接口,可在「我的」中改用自带 Key 模式` | 无 `userLlm` 且在线配置和环境均未配 `LLM_API_URL`/`LLM_API_KEY` |
 | 401 | `API Key 无效或已过期` | 上游返回 401 |
 | 400 | `上游 API 返回 400: <body>` | 上游拒绝请求 |
 | 502 | `上游 LLM API 请求失败: <异常>` / `上游 LLM API 错误 <code>: <body>` | 连接失败或上游 5xx |
@@ -407,7 +419,7 @@ data: [DONE]
 | `chunkSize` | 50–2000 |
 | `chunkOverlap` | 0–500（且需小于 `chunkSize`） |
 | `retrievalTopK` | 1–100 |
-| `matchAlgorithm` | `token-overlap` / `vector-cosine` |
+| `matchAlgorithm` | `token-overlap` / `vector-cosine` / `hybrid-rrf`（倒数排名融合，向量不可用时回退关键词） |
 | `embeddingProvider` | `local` |
 
 **响应** 更新后的 `KnowledgeBaseConfig`。
@@ -687,6 +699,18 @@ data: [DONE]
 
 ---
 
+## 14. JD 体检与改写
+
+`POST /api/v1/resume/diagnose` 接收 ResumeDiagnoseRequest，返回 ResumeDiagnoseResponse。JD 长度 20–12000，关键词覆盖、量化密度、分区完整和描述规范分别占 50、20、15、15 分。coverageRate 取值 0–1。关闭模型或调用失败时返回 rule-only。
+
+`POST /api/v1/resume/tailor` 接收 ResumeTailorRequest，返回 ResumeTailorResponse。按 section 和 itemId 定位字段，技能按行分隔。新增数字或技术词标记 needs_confirmation。无模型时返回 local-fallback，两条接口均为 200，鉴权和限流同简历生成。
+
+## 15. 模拟面试
+
+仅登录用户可访问自己的记录，最多 50 场，超限返回 409。创建、回答和结束均限流。POST `/api/v1/interviews` 提交 InterviewCreateRequest（JD 10–12000 字，简历或单段经历必填，3–10 题），201 返回 InterviewSessionDetail。GET 集合返回 InterviewSessionMeta[]，GET 单条返回含全部轮次的详情，DELETE 成功返回 204。不存在或非本人返回 404。
+
+POST 子路径 `/turns` 提交 InterviewTurnRequest（1–8000 字）。SSE 按顺序发送 decision（action 为 follow_up、next_topic 或 wrap_up，topicIndex 从 0 起，followUpDepth 最多 2，briefNote 描述判定）、delta（text）和 done（turnId、status、currentTopicIndex）。收到 done 后可重新读取断点。wrap_up 后只可结束，POST `/finish` 提交 InterviewFinishRequest，返回 InterviewReport，重复结束返回已有报告。无模型时使用本地问题及五维评分。
+
 ## 附录 A 数据模型
 
 以 TypeScript 书写，字段名与后端 Pydantic 模型完全一致（后端用驼峰，不转下划线）。约束写在注释里。
@@ -839,7 +863,7 @@ interface KnowledgeBaseConfigUpdate {
   chunkSize: number;        // 50..2000
   chunkOverlap: number;     // 0..500
   retrievalTopK: number;    // 1..100
-  matchAlgorithm: "token-overlap" | "vector-cosine";
+  matchAlgorithm: "token-overlap" | "vector-cosine" | "hybrid-rrf";
   embeddingProvider: "local";
 }
 
@@ -977,6 +1001,147 @@ interface AdminEvent {
 ```
 
 ---
+
+```ts
+interface ResumeDiagnoseRequest {
+  resumeData: GeneratedResumeData;
+  jobDescription: string;
+  targetRole?: string;
+  enableLlm?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface AtsKeywordSummary {
+  matchedKeywords: (string)[];
+  missingKeywords: (string)[];
+  coverageRate: number;
+}
+interface AtsRuleCheck {
+  code: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+interface JdEvidenceItem {
+  jdRequirement: string;
+  matchedQuote: string;
+  section: string;
+  matchLevel: 'strong' | 'partial' | 'missing';
+  gapAdvice: string;
+}
+interface DiagnoseMeta {
+  provider: 'llm' | 'rule-only';
+  fallbackReason: string;
+  latencyMs: number;
+}
+interface ResumeDiagnoseResponse {
+  atsScore: number;
+  keywordSummary: AtsKeywordSummary;
+  ruleChecks: (AtsRuleCheck)[];
+  evidenceMappings: (JdEvidenceItem)[];
+  overallAdvice: string;
+  meta: DiagnoseMeta;
+}
+interface ResumeTailorRequest {
+  resumeData: GeneratedResumeData;
+  jobDescription: string;
+  focusSections?: ('summary' | 'workExperience' | 'projects' | 'skills')[];
+  missingKeywords?: (string)[];
+  enableRag?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface ResumeDiffItem {
+  id: string;
+  section: 'summary' | 'workExperience' | 'projects' | 'skills';
+  itemId: number | null;
+  field: string;
+  label: string;
+  before: string;
+  after: string;
+  reason: string;
+  factCheckStatus: 'verified' | 'needs_confirmation';
+  warnings: (string)[];
+}
+interface TailorMeta {
+  provider: 'llm' | 'local-fallback';
+  fallbackReason: string;
+  knowledgeHits: (KnowledgeHit)[];
+  latencyMs: number;
+}
+interface ResumeTailorResponse {
+  diffs: (ResumeDiffItem)[];
+  meta: TailorMeta;
+}
+```
+
+```ts
+interface InterviewCreateRequest {
+  title?: string;
+  jobDescription: string;
+  resumeData?: GeneratedResumeData | null;
+  focusExperience?: string;
+  style?: 'gentle' | 'technical' | 'stress' | 'hr';
+  maxQuestions?: number;
+  enableRag?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewTurnRequest {
+  answer: string;
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewFinishRequest {
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewTopicPlan {
+  topic: string;
+  question: string;
+}
+interface InterviewTurn {
+  id: string;
+  role: 'assistant' | 'user';
+  content: string;
+  topicIndex: number;
+  followUpDepth: number;
+  action: 'follow_up' | 'next_topic' | 'wrap_up' | 'answer';
+}
+interface RubricDimensionScore {
+  key: 'technical_depth' | 'project_authenticity' | 'star_clarity' | 'jd_alignment' | 'adaptability';
+  name: string;
+  score: number;
+  comment: string;
+}
+interface InterviewTurnReview {
+  question: string;
+  answerSummary: string;
+  score: number;
+  improvedAnswerHint: string;
+}
+interface InterviewReport {
+  overallScore: number;
+  recommendation: 'strong_hire' | 'hire' | 'borderline' | 'no_hire';
+  dimensions: (RubricDimensionScore)[];
+  strengths: (string)[];
+  weaknesses: (string)[];
+  turnReviews: (InterviewTurnReview)[];
+  resumeFeedbackSuggestions: (string)[];
+  provider: 'llm' | 'local-fallback';
+}
+interface InterviewSessionMeta {
+  id: string;
+  title: string;
+  style: 'gentle' | 'technical' | 'stress' | 'hr';
+  status: 'in_progress' | 'completed';
+  currentTopicIndex: number;
+  maxQuestions: number;
+  createdAt: string;
+  updatedAt: string;
+}
+interface InterviewSessionDetail extends InterviewSessionMeta {
+  plan: (InterviewTopicPlan)[];
+  turns: (InterviewTurn)[];
+  knowledgeHits: (KnowledgeHit)[];
+  report: InterviewReport | null;
+}
+```
 
 ## 附录 B 客户端接入要点
 

@@ -26,6 +26,7 @@ def isolate_data_dir(tmp_path, monkeypatch):
     from app.config import settings
     from app.services import (
         auth_store,
+        interview_store,
         kb_store,
         profile_store,
         runtime_config_store,
@@ -39,19 +40,15 @@ def isolate_data_dir(tmp_path, monkeypatch):
     for seed in seeds:
         (data_dir / seed.name).write_bytes(seed.read_bytes())
     monkeypatch.setattr(settings, "data_dir", data_dir)
-    # 每个 test 独立数据库文件,重置 schema 初始化标志
-    monkeypatch.setattr(kb_store, "_initialized", False)
-    monkeypatch.setattr(auth_store, "_initialized", False)
-    monkeypatch.setattr(profile_store, "_initialized", False)
-    monkeypatch.setattr(runtime_config_store, "_initialized", False)
-    monkeypatch.setattr(usage_store, "_initialized", False)
-    monkeypatch.setattr(template_market_store, "_initialized", False)
-    # 运行时 LLM 覆盖与 env 快照回滚到用例初始状态
-    monkeypatch.setattr(runtime_config_store, "_env_defaults", None)
+    stores = (kb_store, auth_store, profile_store, usage_store, template_market_store, interview_store)
+    for store in stores:
+        store.db.reset_state()
+    runtime_config_store.reset_state()
     monkeypatch.setattr(settings, "llm_api_url", "")
     monkeypatch.setattr(settings, "llm_api_key", "")
     monkeypatch.setattr(settings, "llm_model", "")
     yield data_dir
+    runtime_config_store.reset_state()
 
 
 @pytest.fixture(autouse=True)

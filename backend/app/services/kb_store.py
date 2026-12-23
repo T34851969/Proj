@@ -16,12 +16,10 @@ from __future__ import annotations
 
 import json
 import logging
-import sqlite3
-import threading
 import uuid
-from contextlib import contextmanager
+from app.storage.sqlite import SQLiteDatabase
 from datetime import datetime, timezone
-from typing import Iterator, Optional
+from typing import Optional
 
 import numpy as np
 
@@ -56,42 +54,9 @@ CREATE TABLE IF NOT EXISTS config (
 """
 
 
-_init_lock = threading.Lock()
-_initialized = False
-
-
-@contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
-    """Open a short-lived connection; schema is created on first use.
-
-    WAL journal is applied per connection (cheap, idempotent). Self-init makes
-    the store resilient even if the database file disappears at runtime.
-    """
-    global _initialized
-    path = settings.kb_db_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30.0)
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("PRAGMA busy_timeout=30000")
-        if not _initialized:
-            with _init_lock:
-                if not _initialized:
-                    conn.executescript(_SCHEMA)
-                    _initialized = True
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
-def init_db() -> None:
-    with _connect() as conn:
-        conn.executescript(_SCHEMA)
+db = SQLiteDatabase(lambda: settings.kb_db_path, [], schema=_SCHEMA)
+_connect = db.connection
+init_db = db.init_db
 
 
 # ---------------------------------------------------------------------------
