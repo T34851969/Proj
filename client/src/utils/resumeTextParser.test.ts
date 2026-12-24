@@ -23,6 +23,12 @@ describe('parseResumeText', () => {
     expect(result.warnings.join(' ')).toContain('未识别的分区不会覆盖现有简历')
   })
 
+  it('marks heuristic name and experience-title guesses for confirmation', () => {
+    const result = parseResumeText(`个人信息\n林同学\n\n工作经历\n2024.06-2024.09 示例科技\n负责接口开发和联调。\n\n项目经历\n2024.01-2024.05 校园系统\n参与需求分析和开发。`)
+    expect(result.reviewFlags.map(flag => flag.section)).toEqual(['personalInfo', 'workExperience', 'projects'])
+    expect(result.reviewFlags[0].message).toContain('姓名')
+  })
+
   it('returns a useful warning for unrelated input', () => {
     const result = parseResumeText('这是一段没有简历字段的普通介绍文本。')
     expect(result.detected).toEqual([])

@@ -11,6 +11,7 @@ export interface ParsedResumeText {
   summary: string
   detected: ResumeSectionKey[]
   claimCandidates: string[]
+  reviewFlags: Array<{ section: ResumeSectionKey; message: string }>
   warnings: string[]
 }
 
@@ -197,6 +198,19 @@ export function parseResumeText(input: string): ParsedResumeText {
   const skills = get('skills').filter(Boolean).map(skillName => ({ skillName }))
   const honors = get('honors').filter(Boolean).map(honorName => ({ honorName, date: dateParts(honorName).startDate, description: '' }))
   const summary = get('summary').filter(Boolean).join('\n')
+  const reviewFlags: ParsedResumeText['reviewFlags'] = []
+  if (info.name && !get('personalInfo').some(line => /(?:姓名|名字|Name)\s*[：:]/i.test(line))) {
+    reviewFlags.push({ section: 'personalInfo', message: '姓名由未标注字段推测，请确认是姓名而非标题或其他文字。' })
+  }
+  if (education.some(item => item.school && !get('education').some(line => /(?:学校|院校|大学|学院)\s*[：:]/i.test(line)))) {
+    reviewFlags.push({ section: 'education', message: '学校名称由经历行推测，请核对学校、学位和日期。' })
+  }
+  if (workExperience.some(item => item.company && !get('workExperience').some(line => /(?:公司|单位|组织|Company)\s*[：:]/i.test(line)))) {
+    reviewFlags.push({ section: 'workExperience', message: '单位名称由经历标题推测，请核对公司、职位和日期。' })
+  }
+  if (projects.some(item => item.projectName && !get('projects').some(line => /(?:项目名称|项目|Project)\s*[：:]/i.test(line)))) {
+    reviewFlags.push({ section: 'projects', message: '项目名称由经历标题推测，请核对项目名称和角色。' })
+  }
   const claimPattern = /负责|主导|参与|设计|开发|实现|优化|搭建|推动|提升|降低|增长|减少|缩短|提高|完成|解决|交付|\d+(?:\.\d+)?\s*(?:%|％|倍|ms|秒|万|GB|MB)/i
   const claimCandidates = [...workExperience, ...projects]
     .flatMap(item => item.description.split('\n').map(line => line.trim()))
@@ -213,5 +227,5 @@ export function parseResumeText(input: string): ParsedResumeText {
   if (!sawHeading) warnings.push('未识别到标准分区标题，已按个人信息提取方式尝试解析。')
   if (!detected.length) warnings.push('没有识别出可导入内容，请检查文本是否包含简历分区标题或“姓名：”“邮箱：”等字段。')
   if (detected.length < 7) warnings.push(`当前识别出 ${detected.length}/7 个分区；未识别的分区不会覆盖现有简历。`)
-  return { personalInfo: info, education, workExperience, projects, skills, honors, summary, detected, claimCandidates, warnings }
+  return { personalInfo: info, education, workExperience, projects, skills, honors, summary, detected, claimCandidates, reviewFlags, warnings }
 }
