@@ -2,6 +2,7 @@
 import { resumeDataFromStore } from '../../../utils/resumeMapper'
 import InterviewHistoryDrawer from './InterviewHistoryDrawer.vue'
 import InterviewReportCard from './InterviewReportCard.vue'
+import ReviewDrawer from './ReviewDrawer.vue'
 import { useInterviewSession } from '../../../composables/useInterviewSession'
 import { useResumeStore } from '../../../store'
 import type { InterviewSessionMeta } from '../../../types/interview'
@@ -20,6 +21,7 @@ import {
 import { sendToQwenAIDialogue } from "../../../api/qwenAPI";
 import type { DialogueHistory, AIDialogue } from "../../../types/aiDialogue";
 import { safeMarked } from "@/utils/safeMarked";
+import { addReportCards, dueReviewCards, readReviewCards } from '../../../utils/reviewSchedule'
 
 interface ChatMessage extends AIDialogue {
   isError?: boolean;
@@ -41,6 +43,12 @@ const whole = inject<Ref<boolean>>('useWholeResume')!
 const store = useResumeStore()
 const end = computed(() => Boolean(session.value?.report || last.value?.action === 'wrap_up'))
 const conversation = computed<ChatMessage[]>(() => session.value ? transcript.value : messages.value)
+const reviewOpen = ref(false)
+const reviewVersion = ref(0)
+const reviewDueCount = computed(() => {
+  reviewVersion.value
+  return dueReviewCards(readReviewCards()).length
+})
 
 // 用于支持「停止生成」与「重置对话」时丢弃在飞流回调
 let activeRequestId = 0;
@@ -222,6 +230,12 @@ const retryLast = async () => {
 };
 
 watch(transcript, scrollToBottom)
+watch(() => [session.value?.id, session.value?.report] as const, ([id, report]) => {
+  if (id && report) {
+    addReportCards(report, id)
+    reviewVersion.value++
+  }
+}, { immediate: true })
 async function endInterview() {
   isLoading.value = true
   await interview.finish()
@@ -262,6 +276,7 @@ const restart = () => {
       </div>
       <div class="toolbar-right">
         <a-button size="small" :disabled="isLoading" @click="interview.browse">历史记录</a-button>
+        <a-button size="small" @click="reviewOpen = true">待复习 <a-badge :count="reviewDueCount" :overflow-count="99" /></a-button>
         <a-button
           v-if="canEndInterview"
           type="primary"
@@ -288,6 +303,7 @@ const restart = () => {
     </div>
 
     <InterviewHistoryDrawer v-model:open="drawer" :items="history" @load="resumeInterview" @remove="removeInterview" />
+    <ReviewDrawer :open="reviewOpen" @close="reviewOpen = false" @changed="reviewVersion++" />
     <div v-if="session && last" style="padding: 6px 18px">
       第 {{ last.topicIndex + 1 }}/{{ session.maxQuestions }} 题
       <a-tag color="blue">{{ session.report ? '已完成' : last.action === 'follow_up' ? '追问 ' + last.followUpDepth : last.action === 'wrap_up' ? '收尾' : '主问题' }}</a-tag>

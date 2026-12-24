@@ -12,6 +12,7 @@ import type {
 } from '../types/resume';
 import type { ProfileSnapshot } from '../types/profile';
 import type { GeneratedResumeData } from '../types/agent';
+import type { ParsedResumeText } from '../utils/resumeTextParser';
 
 export const useResumeStore = defineStore('resume', {
   state: (): ResumeState => {
@@ -181,6 +182,20 @@ export const useResumeStore = defineStore('resume', {
     applyGeneratedResume(generated: GeneratedResumeData) {
       Object.assign(this, applyGeneratedResumeData(generated))
       this.sectionOrder = normalizeSectionOrder(this.sectionOrder);
+      this.saveToLocalStorage();
+    },
+
+    /** Import only sections the parser confidently recognized; untouched sections remain intact. */
+    importParsedResume(parsed: ParsedResumeText) {
+      this.initializeCurrentId();
+      const detected = new Set(parsed.detected);
+      if (detected.has('personalInfo')) this.personalInfo = { ...this.personalInfo, ...parsed.personalInfo };
+      if (detected.has('education')) this.education = parsed.education.map(item => ({ ...item, id: this.currentId++ }));
+      if (detected.has('workExperience')) this.workExperience = parsed.workExperience.map(item => ({ ...item, id: this.currentId++ }));
+      if (detected.has('projects')) this.projects = parsed.projects.map(item => ({ ...item, id: this.currentId++ }));
+      if (detected.has('skills')) this.skills = parsed.skills.map(item => ({ ...item, id: this.currentId++ }));
+      if (detected.has('honors')) this.honors = parsed.honors.map(item => ({ ...item, id: this.currentId++ }));
+      if (detected.has('summary')) this.summary = parsed.summary;
       this.saveToLocalStorage();
     },
 
