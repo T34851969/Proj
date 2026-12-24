@@ -57,6 +57,10 @@
               导入数据
             </a-button>
           </a-upload>
+          <a-button type="primary" @click="textImportOpen = true">
+            <FileSearchOutlined />
+            粘贴文本导入
+          </a-button>
         </div>
       </div>
 
@@ -66,21 +70,32 @@
     <div class="right" :class="{ 'is-mobile-hidden': mobilePane !== 'preview' }">
       <resumePreview />
     </div>
+
+    <ResumeTextImportModal :open="textImportOpen" @close="textImportOpen = false" @apply="applyParsedResume" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref } from 'vue';
+import { FileSearchOutlined } from '@ant-design/icons-vue';
 import { message } from "ant-design-vue";
 import type { UploadProps } from "ant-design-vue";
 import resumeEdit from './components/resumeEdit.vue';
 import resumePreview from './components/resumePreview.vue';
 import ProfileSwitcher from './components/ProfileSwitcher.vue';
+import ResumeTextImportModal from './components/ResumeTextImportModal.vue';
 import { useResumeStore } from "../../store/useResumeStore";
+import type { ParsedResumeText } from '../../utils/resumeTextParser';
 
 const resumeStore = useResumeStore();
 const fileList = ref<UploadProps["fileList"]>([]);
 const mobilePane = ref<'edit' | 'preview'>('edit');
+const textImportOpen = ref(false);
+
+const applyParsedResume = (parsed: ParsedResumeText) => {
+  resumeStore.importParsedResume(parsed);
+  message.success(`已导入 ${parsed.detected.length} 个分区，请检查解析结果`);
+};
 
 const handleFileUpload = (file: File) => {
   if (file.type !== "application/json") {
