@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   tests:
-    name: Backend & Frontend Tests
+    name: Release Tests
     uses: ./.github/workflows/test-suite.yml
 
   prepare:

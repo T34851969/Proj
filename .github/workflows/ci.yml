@@ -17,5 +17,5 @@ concurrency:
 
 jobs:
   ci-tests:
-    name: Backend & Frontend Tests
+    name: Dev CI
     uses: ./.github/workflows/test-suite.yml
