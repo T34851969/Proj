@@ -1,0 +1,21 @@
+name: Dev CI
+
+# dev 分支与 PR 的标准测试门禁: 只调用共享 test-suite.yml,不构建发版产物、不写 Release。
+on:
+  push:
+    branches: [dev, 'feat/**']
+  pull_request:
+    branches: [dev, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci-tests:
+    name: Backend & Frontend Tests
+    uses: ./.github/workflows/test-suite.yml

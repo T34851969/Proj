@@ -1,0 +1,52 @@
+name: Standard Test Suite
+
+# 标准测试的唯一真源: dev 门禁 (ci.yml) 与发版门禁 (release-app.yml) 共同调用本文件。
+# 仅执行测试与类型检查/构建,不含任何 Release 创建或资产上传步骤。
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Backend & Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend deps
+        run: |
+          python -m pip install --disable-pip-version-check --upgrade pip
+          pip install -r backend/requirements.txt
+
+      - name: Run backend tests (pytest)
+        working-directory: backend
+        run: python -m pytest -q
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install frontend deps
+        working-directory: client
+        run: npm ci --no-audit --no-fund
+
+      - name: Run frontend tests (vitest)
+        working-directory: client
+        run: npm run test
+
+      - name: Type check + build (vue-tsc)
+        working-directory: client
+        run: npm run build
