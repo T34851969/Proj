@@ -4,6 +4,9 @@
   resolves `Authorization: Bearer <token>` for every /api request into
   request.state.user. Enforcement:
     * /api/health and /api/auth/* are always open
+    * template market public endpoints (GET /api/templates,
+      POST /api/templates/{id}/use) are open: the market must render for
+      anonymous visitors and offline-first clients
     * AUTH_MODE=required → anonymous requests get 401 (legacy X-Access-Code
       matching settings.access_code is still accepted during migration)
     * AUTH_MODE=optional → anonymous allowed (migration/compat mode)
@@ -15,6 +18,7 @@
 from __future__ import annotations
 
 import hmac
+import re
 import threading
 import time
 from collections import defaultdict, deque
@@ -26,10 +30,22 @@ from starlette.responses import JSONResponse
 from app.config import settings
 from app.services import auth as auth_service
 
-RATE_LIMITED_ROUTES = {("POST", "/api/chat"), ("POST", "/api/generate-resume")}
+RATE_LIMITED_ROUTES = {("POST", "/api/v1/interviews"),
+                       ("POST", "/api/v1/interviews/{session_id}/turns"),
+                       ("POST", "/api/v1/interviews/{session_id}/finish"),
+                       ("POST", "/api/v1/resume/diagnose"), ("POST", "/api/v1/resume/tailor"),
+                       ("POST", "/api/chat"), ("POST", "/api/generate-resume")}
 _KB_ADMIN_PREFIX = "/api/knowledge-base"
 _KB_ADMIN_METHODS = {"PUT", "POST", "DELETE"}
+_PUBLIC_TEMPLATE_USE = re.compile(r"^/api/templates/[^/]+/use$")
 _LEGACY_USER = {"id": 0, "username": "__legacy_access_code__", "email": "", "role": "admin"}
+
+
+def _error(request, status, code, detail):
+    body = {'detail': detail}
+    if request.url.path.startswith('/api/v1/'):
+        body.update(code=code, requestId=request.state.request_id)
+    return JSONResponse(body, status_code=status)
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -40,13 +56,15 @@ class AuthMiddleware(BaseHTTPMiddleware):
             request.state.user = user  # may be None (anonymous / optional mode)
 
             path = request.url.path
-            open_path = path == "/api/health" or path.startswith("/api/auth/")
+            open_path = (
+                path == "/api/health"
+                or path.startswith("/api/auth/")
+                or (request.method == "GET" and path == "/api/templates")
+                or (request.method == "POST" and _PUBLIC_TEMPLATE_USE.match(path) is not None)
+            )
             if not open_path and user is None:
                 if settings.auth_mode == "required":
-                    return JSONResponse(
-                        status_code=401,
-                        content={"detail": "未登录或令牌无效，请先注册/登录"},
-                    )
+                    return _error(request, 401, 'UNAUTHORIZED', '未登录或令牌无效，请先注册/登录')
 
             # Shared knowledge base is operated content: admin-only mutations
             # in commercial mode.
@@ -97,15 +115,13 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             cls._hits.clear()
 
     async def dispatch(self, request: Request, call_next):
-        route = (request.method, request.url.path)
+        path = re.sub(r"^/api/v1/interviews/[^/]+/", "/api/v1/interviews/{session_id}/", request.url.path)
+        route = (request.method, path)
         if route in RATE_LIMITED_ROUTES and settings.rate_limit_per_minute > 0:
             user = getattr(request.state, "user", None)
             key = f"user:{user['username']}" if user else f"ip:{request.client.host if request.client else 'unknown'}"
             if not self._allow(key):
-                return JSONResponse(
-                    status_code=429,
-                    content={"detail": "请求过于频繁，请稍后再试"},
-                )
+                return _error(request, 429, 'RATE_LIMITED', '请求过于频繁，请稍后再试')
         return await call_next(request)
 
     def _allow(self, key: str) -> bool:

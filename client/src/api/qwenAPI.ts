@@ -5,9 +5,20 @@ import { getWorkerAuthContext } from "./agentAPI";
 // 创建线程池，最多 4 个工作线程
 const workerPool = new WorkerPool(4);
 
-export async function sendToQwenAIDialogue(
+export function sendToQwenAIDialogue(
   messages: DialogueHistory,
-  onResponse: (responseText: string, isComplete: boolean) => void
+  onResponse: (responseText: string, isComplete: boolean, error?: boolean) => void
 ): Promise<void> {
-  workerPool.execute(messages, onResponse, getWorkerAuthContext());
+  return new Promise((resolve) => {
+    workerPool.execute(
+      messages,
+      (responseText, isComplete, error) => {
+        onResponse(responseText, isComplete, error);
+        if (isComplete) {
+          resolve();
+        }
+      },
+      getWorkerAuthContext()
+    );
+  });
 }

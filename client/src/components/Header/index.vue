@@ -84,8 +84,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import { useRoute, useRouter } from 'vue-router';
+import { onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import type { TourProps } from "ant-design-vue";
 import { SettingOutlined, LogoutOutlined, DashboardOutlined } from '@ant-design/icons-vue';
 import {
@@ -95,11 +95,11 @@ import {
 import { useResumeStore } from "../../store/useResumeStore";
 import { useBackendHealth } from "../../composables/useBackendHealth";
 import { useIsMobile } from "../../composables/useIsMobile";
+import { useSessionUser } from "../../composables/useSessionUser";
 import { logoutAccount } from "../../api/agentAPI";
-import { getSessionUser, clearSession, type SessionUser } from "../../utils/auth";
+import { clearSession } from "../../utils/auth";
 
 const store = useResumeStore();
-const route = useRoute();
 const router = useRouter();
 const health = useBackendHealth();
 // 移动端不弹首访引导(a-tour 桌面组件,小屏定位抖动)
@@ -107,15 +107,8 @@ const { isMobile } = useIsMobile();
 const templateStore = ref(null);
 const userMenuRef = ref(null);
 const tourOpen = ref(false);
-// Header 常驻挂载,登录/退出后靠路由变化刷新显示
-const session = ref<SessionUser | null>(getSessionUser());
-const isAdmin = computed(() => session.value?.role === 'admin');
-watch(
-  () => route.fullPath,
-  () => {
-    session.value = getSessionUser();
-  }
-);
+// 统一使用响应式会话 composable,登录/退出/切号即时刷新
+const { user: session, isAdmin } = useSessionUser();
 
 const onMenuClick = async ({ key }: { key: string | number }) => {
   if (key === 'settings') {
@@ -124,7 +117,6 @@ const onMenuClick = async ({ key }: { key: string | number }) => {
     router.push({ name: 'admin' });
   } else if (key === 'logout') {
     await logoutAccount();
-    session.value = null;
     router.push({ name: 'resume' });
   } else if (key === 'auth') {
     clearSession();

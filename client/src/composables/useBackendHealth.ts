@@ -11,6 +11,8 @@ export interface BackendHealthInfo {
   ok: boolean;
   now: string;
   provider: string;
+  /** 向量模型状态:ready / loading / not-installed / unavailable: <原因>(旧服务端可能缺省) */
+  embedding?: string;
 }
 
 const status = ref<BackendStatus>('unknown');

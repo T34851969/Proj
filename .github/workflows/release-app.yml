@@ -1,11 +1,13 @@
 name: Build & Release Cross-Platform App (Tauri 2.0)
 
-# 架构: tests → prepare(共同产物一次) → 三条 OS 专属 job 并行(互不牵扯)
-#   prepare: 前端 dist 构建一次(共享);tag 时预创建 Release(消灭并发上传冲突)
-#   build-desktop-windows / client-linux / packaging-linux: 各自消费共享产物,互不依赖
-#   Android: 独立 draft workflow(手动触发,本项目骨架阶段),不在此架构内
+# 架构: tests → prepare(共同产物一次) → 四条 OS 专属 job 并行(互不牵扯)
+#   prepare: 前端 dist 构建一次(共享);解析发布 tag 并预创建 Release(消灭并发上传冲突)
+#   build-desktop-windows / client-linux / packaging-linux / client-android:
+#     各自消费共享产物,构建完直接把包挂到 Release(不再只丢 14 天过期的 artifact)
+# 触发: push main(合并即构建发版) / push v* tag(显式版本发版) / 手动 dispatch
 on:
   push:
+    branches: [main]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -60,9 +62,26 @@ jobs:
     name: Shared Artifacts (frontend dist) & Pre-create Release
     needs: tests
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.resolve.outputs.tag }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: resolve
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" = "tag" ] && [[ "$REF_NAME" == v* ]]; then
+            TAG="$REF_NAME"
+          else
+            VER=$(grep -oP '(?<="version": ")[^"]+' client/src-tauri/tauri.conf.json | head -1)
+            TAG="v${VER}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "release tag: $TAG"
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -87,14 +106,14 @@ jobs:
           retention-days: 14
 
       - name: Pre-create Release (avoid concurrent-create races)
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.resolve.outputs.tag }}
         run: |
-          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --title "$GITHUB_REF_NAME" --generate-notes
-          echo "release ready: $GITHUB_REF_NAME"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "$TAG" --generate-notes
+          echo "release ready: $TAG"
 
   build-desktop-windows:
     name: Windows Desktop (NSIS)
@@ -181,9 +200,10 @@ jobs:
           Get-Content dist-release\SHA256SUMS.txt
 
       - name: Attach to Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          overwrite_files: true
           files: |
             client/src-tauri/target/release/bundle/nsis/*.exe
             dist-release/*.zip
@@ -249,9 +269,10 @@ jobs:
           retention-days: 14
 
       - name: Attach to Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          overwrite_files: true
           files: |
             client/src-tauri/target/release/bundle/deb/*.deb
             client/src-tauri/target/release/bundle/rpm/*.rpm
@@ -325,9 +346,10 @@ jobs:
           retention-days: 14
 
       - name: Attach to Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          overwrite_files: true
           files: |
             dist-release/*.deb
             dist-release/*.rpm
@@ -404,9 +426,10 @@ jobs:
           retention-days: 14
 
       - name: Attach to Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          overwrite_files: true
           files: ai-resume-client-arm64-v8a-android.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

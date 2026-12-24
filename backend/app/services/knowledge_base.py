@@ -1,6 +1,6 @@
 """Knowledge base service — chunking, retrieval and document management.
 
-Storage lives in SQLite (see kb_store). Two retrieval strategies:
+Storage lives in SQLite (see kb_store). Registered retrieval strategies:
 - token-overlap: fast keyword matching, no model needed (default / fallback)
 - vector-cosine: BGE embeddings + numpy dot product (vectors are unit-normalized)
 
@@ -19,6 +19,7 @@ import numpy as np
 
 from app.models.schemas import KnowledgeBaseConfig, KnowledgeDocument
 from app.services import kb_store
+from app.services.rag_strategies import registry
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ def update_config(cfg: KnowledgeBaseConfig) -> KnowledgeBaseConfig:
         or cfg.chunkOverlap != previous.chunkOverlap
     ):
         _invalidate_all_chunks()
-    if cfg.matchAlgorithm == "vector-cosine":
+    if cfg.matchAlgorithm in ("vector-cosine", "hybrid-rrf"):
         _ensure_vector_chunks(cfg)
     return cfg
 
@@ -187,78 +188,12 @@ def _ensure_vector_chunks(cfg: KnowledgeBaseConfig) -> None:
     logger.info("Backfilled embeddings for %d chunks", len(pending))
 
 
-def _vector_retrieve(query: str, cfg: KnowledgeBaseConfig, top_k: int) -> List[dict] | None:
-    """Vector retrieval; returns None when the strategy cannot run (caller falls back)."""
-    try:
-        from app.services import embedding_service
-    except Exception:
-        return None
-    if not embedding_service.is_ready():
-        return None
-
-    _ensure_vector_chunks(cfg)
-    chunks = kb_store.get_chunks_with_vectors(model=kb_store.EMBEDDING_MODEL_NAME)
-    chunks = [c for c in chunks if c["vector"] is not None]
-    if not chunks:
-        return None
-
-    try:
-        query_vec = embedding_service.encode_to_np([query])[0]
-    except Exception as exc:
-        logger.warning("Query embedding failed, falling back to token-overlap: %s", exc)
-        return None
-
-    matrix = np.stack([c["vector"] for c in chunks])
-    scores = matrix @ query_vec  # unit vectors -> dot product == cosine similarity
-    order = np.argsort(-scores)[:top_k]
-    results = []
-    for idx in order:
-        c = chunks[int(idx)]
-        results.append({
-            "id": c["id"],
-            "documentId": c["documentId"],
-            "documentName": c["documentName"],
-            "category": c["category"],
-            "content": c["content"],
-            "score": float(scores[int(idx)]),
-        })
-    return results
-
-
-def _token_overlap_retrieve(query: str, cfg: KnowledgeBaseConfig, top_k: int) -> List[dict]:
-    query_tokens = tokenize(query)
-    chunks = []
-    for document in kb_store.list_documents():
-        doc_content = document.get("content", "")
-        for index, chunk in enumerate(chunk_text(doc_content, cfg.chunkSize, cfg.chunkOverlap)):
-            chunks.append({
-                "id": f"{document['id']}#{index}",
-                "documentId": document["id"],
-                "documentName": document["name"],
-                "category": document.get("category", ""),
-                "content": chunk,
-                "score": score_chunk(chunk, query_tokens),
-            })
-    return (
-        sorted(
-            [c for c in chunks if c["score"] > 0],
-            key=lambda x: x["score"],
-            reverse=True,
-        )[:top_k]
-    )
-
-
 def retrieve_context(query: str, top_k: int | None = None) -> List[dict]:
     cfg = get_config()
     retrieval_top_k = top_k if top_k is not None else cfg.retrievalTopK
 
-    if cfg.matchAlgorithm == "vector-cosine":
-        results = _vector_retrieve(query, cfg, retrieval_top_k)
-        if results is not None:
-            return results
-        logger.info(
-            "matchAlgorithm is vector-cosine but embeddings unavailable, "
-            "falling back to token-overlap"
-        )
-
-    return _token_overlap_retrieve(query, cfg, retrieval_top_k)
+    strategy = registry.get(cfg.matchAlgorithm)
+    hits = strategy.retrieve(query, cfg, retrieval_top_k) if strategy else None
+    if hits is None:
+        return registry.get('token-overlap').retrieve(query, cfg, retrieval_top_k)
+    return hits

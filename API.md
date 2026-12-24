@@ -19,7 +19,7 @@
 - [7. 简历档案](#7-简历档案)
 - [8. 知识库](#8-知识库)
 - [9. 提示词模板](#9-提示词模板)
-- [10. 模板市场分发](#10-模板市场分发)
+- [10. 模板市场（动态模板中心）](#10-模板市场动态模板中心)
 - [11. 模型服务配置（admin）](#11-模型服务配置admin)
 - [12. 运营后台（admin）](#12-运营后台admin)
 - [13. 静态托管与 SPA 回退](#13-静态托管与-spa-回退)
@@ -47,6 +47,7 @@
 | --- | --- | --- |
 | `GET /api/health` | 是 | 健康检查 |
 | `/api/auth/*` | 是 | 注册/登录/登出/当前身份/改密 |
+| `GET /api/templates`、`POST /api/templates/{id}/use` | 是 | 模板市场公开接口（任何 `AUTH_MODE` 下都放行；带令牌则按用户计） |
 | 其余 `/api/*` | 视 `AUTH_MODE` | `required`（默认）→ 401；`optional` → 放行 |
 
 - `AUTH_MODE=required` 且无有效令牌 → `401 {"detail":"未登录或令牌无效，请先注册/登录"}`
@@ -69,11 +70,11 @@
 
 | 码 | 本项目中的含义 |
 | --- | --- |
-| 200 / 201 | 成功；201 仅用于 `auth/register`、`profiles`、`knowledge-base/documents`（含 upload） |
-| 400 | 业务参数非法（文件名/格式/大小、旧密码错、URL 非法、档案超限等） |
+| 200 / 201 | 成功；201 仅用于 `auth/register`、`profiles`、`knowledge-base/documents`（含 upload）、`admin/templates` |
+| 400 | 业务参数非法（文件名/格式/大小、旧密码错、URL 非法、档案超限、模板 Schema 非法、删除内置模板等） |
 | 401 | 未登录、令牌无效/过期、账号被禁用、用户名或密码错误、上游 API Key 无效 |
 | 403 | 权限不足（非 admin 访问管理接口）、注册关闭、邀请码错误 |
-| 404 | 资源不存在（档案、知识库文档、用户） |
+| 404 | 资源不存在（档案、知识库文档、用户、模板） |
 | 409 | 用户名已被注册 |
 | 422 | Pydantic 校验失败（字段长度/正则/枚举） |
 | 429 | 限流或登录失败锁定 |
@@ -82,6 +83,10 @@
 | 504 | 上游 LLM 超时 |
 
 ---
+
+### /api/v1/* 错误响应
+
+业务错误、参数校验、鉴权和限流错误统一返回 JSON。detail 为错误说明，code 为机器可读字符串，requestId 与响应头 X-Request-ID 一致。参数错误为 422，未登录为 401，权限不足为 403，资源不存在为 404，状态冲突为 409，超限为 429。原有接口保留原校验响应格式。
 
 ## 1. 接口总览
 
@@ -94,6 +99,14 @@
 | POST | `/api/auth/logout` | 登录 | 登出（吊销当前令牌） |
 | GET | `/api/auth/me` | 登录 | 当前身份 |
 | POST | `/api/auth/change-password` | 登录 | 修改自己的密码 |
+| POST | `/api/v1/resume/diagnose` | 登录 | JD 体检（限流） |
+| POST | `/api/v1/resume/tailor` | 登录 | 字段改写（限流） |
+| POST | `/api/v1/interviews` | 登录 | 创建 |
+| GET | `/api/v1/interviews` | 登录 | 历史 |
+| GET | `/api/v1/interviews/{session_id}` | 登录 | 详情 |
+| DELETE | `/api/v1/interviews/{session_id}` | 登录 | 删除 |
+| POST | `/api/v1/interviews/{session_id}/turns` | 登录 | 回答 |
+| POST | `/api/v1/interviews/{session_id}/finish` | 登录 | 复盘 |
 | POST | `/api/generate-resume` | 登录 | 生成简历（限流） |
 | POST | `/api/export-resume/docx` | 登录 | 导出 Word |
 | POST | `/api/chat` | 登录 | AI 对话，SSE 流式（限流） |
@@ -109,7 +122,12 @@
 | POST | `/api/knowledge-base/documents/upload` | admin | 上传文件（201） |
 | DELETE | `/api/knowledge-base/documents/{id}` | admin | 删除文档 |
 | GET | `/api/prompt-templates` | 登录 | 提示词模板列表 |
-| GET | `/api/templates` | 登录 | 模板市场元数据 |
+| GET | `/api/templates` | 匿名 | 模板市场列表（仅已上架，可筛选/排序） |
+| POST | `/api/templates/{id}/use` | 匿名 | 上报模板使用（计数 +1，防刷去重） |
+| GET | `/api/admin/templates` | admin | 全部模板（含草稿/下架）及使用量 |
+| POST | `/api/admin/templates` | admin | 新建模板（201） |
+| PUT | `/api/admin/templates/{id}` | admin | 编辑模板元数据/Schema/排序/状态 |
+| DELETE | `/api/admin/templates/{id}` | admin | 删除模板（内置模板不可删） |
 | GET | `/api/llm-config` | admin | 模型服务配置 |
 | PUT | `/api/llm-config` | admin | 保存模型服务配置（热生效） |
 | DELETE | `/api/llm-config` | admin | 清除在线配置，回落 `.env` |
@@ -145,11 +163,11 @@
 | --- | --- | --- |
 | `ok` | 恒 `true` | 进程存活即真 |
 | `now` | ISO 8601 | 服务端当前时间 |
-| `provider` | `llm-configured` / `local-fallback` | `.env` 里 `LLM_API_URL` 与 `LLM_API_KEY` 是否同时非空 |
+| `provider` | `llm-configured` / `local-fallback` | 在线配置与环境配置解析后 URL 和 Key 是否同时非空 |
 | `embedding` | `ready` / `loading` / `unavailable: <原因>` / `not-installed` | 本地嵌入模型状态 |
 | `auth` | `enabled` / `disabled` | **仅反映旧版 `ACCESS_CODE` 是否设置**，与 `AUTH_MODE` 无关 |
 
-> `provider` 只看 `.env` 里的两个变量；运营者在界面保存的在线配置（`runtime.sqlite3`）**不会**让它变成 `llm-configured`。判断"实际能不能用 AI"请以 `POST /api/generate-resume` 返回的 `meta.provider`，或 `GET /api/llm-config` 的 `hasKey` 为准。
+> provider 按运行时配置优先、环境配置兜底的顺序检查 URL 和 Key。保存或清除配置后立即生效，连通性由模型测试接口验证。
 
 ---
 
@@ -252,13 +270,15 @@
     "provider": "llm",
     "templateId": "campus-concise",
     "templateName": "简约校招版",
-    "knowledgeHits": [{ "documentId": "...", "documentName": "...", "category": "...", "score": 0.83 }],
+    "knowledgeHits": [{ "documentId": "...", "documentName": "...", "category": "...", "score": 0.83, "snippet": "命中片段前 120 字…" }],
     "fallbackReason": ""
   }
 }
 ```
 
 `meta.provider` 为 `llm` 表示大模型生成成功；`local-fallback` 表示降级为模板拼装，此时 `fallbackReason` 给出原因（如超时、JSON 解析失败、未配置）。**降级也是 200**，客户端应据 `meta.provider` 提示用户。
+
+`meta.knowledgeHits` 按相关度降序，同一文档可能因多个分块命中而出现多次（`documentId` 不唯一）。`score` 的量纲随匹配算法不同（关键词匹配无上限，向量余弦为 0–1），仅用于同次结果内排序。`snippet`（可选，旧服务端不返回）为命中分块压缩空白后的前 120 字，超出以 `…` 结尾，纯文本。
 
 **错误**：`400 {"detail":"No prompt templates available"}` —— `data/prompt-templates.json` 缺失或为空。
 
@@ -334,7 +354,7 @@ data: [DONE]
 
 | 码 | detail | 触发 |
 | --- | --- | --- |
-| 502 | `服务端未配置模型接口,可在「我的」中改用自带 Key 模式` | 无 `userLlm` 且 `.env` 未配 `LLM_API_URL`/`LLM_API_KEY` |
+| 502 | `服务端未配置模型接口,可在「我的」中改用自带 Key 模式` | 无 `userLlm` 且在线配置和环境均未配 `LLM_API_URL`/`LLM_API_KEY` |
 | 401 | `API Key 无效或已过期` | 上游返回 401 |
 | 400 | `上游 API 返回 400: <body>` | 上游拒绝请求 |
 | 502 | `上游 LLM API 请求失败: <异常>` / `上游 LLM API 错误 <code>: <body>` | 连接失败或上游 5xx |
@@ -399,7 +419,7 @@ data: [DONE]
 | `chunkSize` | 50–2000 |
 | `chunkOverlap` | 0–500（且需小于 `chunkSize`） |
 | `retrievalTopK` | 1–100 |
-| `matchAlgorithm` | `token-overlap` / `vector-cosine` |
+| `matchAlgorithm` | `token-overlap` / `vector-cosine` / `hybrid-rrf`（倒数排名融合，向量不可用时回退关键词） |
 | `embeddingProvider` | `local` |
 
 **响应** 更新后的 `KnowledgeBaseConfig`。
@@ -462,27 +482,95 @@ data: [DONE]
 
 ---
 
-## 10. 模板市场分发
+## 10. 模板市场（动态模板中心）
 
-### `GET /api/templates`
+模板存于独立 SQLite `data/templates.sqlite3`（WAL），首次启动自动建库并导入种子：
 
-**响应**：`data/templates.json` 的原始内容（数组），**无 response_model**。文件不存在或 JSON 损坏时返回 `[]`，不报错。
+- **内置模板**（`renderMode: "builtin"`）4 套：`202501`–`202504` → `templateA`–`templateD`。ID 与 `folderPath` **永久冻结**（存量用户的 `resumeSetting.currentTemplate` 保存的就是这些 ID）；Vue 组件随客户端版本发布。
+- **云端模板**（`renderMode: "schema"`）3 套：`202601`（单栏）、`202602`（左右双栏）、`202603`（顶部通栏）。客户端通用渲染器 `SchemaRenderer` 只凭 `schemaConfig` 渲染，**新增/修改无需客户端发版**。
+- 旧版 `data/templates.json` 仅作为一次性迁移来源：其中运营者自加的条目会被导入；内置模板若已被运营者从该文件移除，则导入为 `archived`。导入完成后该文件不再被读取。
+- 种子与客户端离线兜底列表 `client/public/templates.json` 必须一致（`tests/test_template_market.py` 断言）。
 
-元素形状：
+### `GET /api/templates`（匿名）
+
+| 查询参数 | 默认 | 约束 |
+| --- | --- | --- |
+| `category` | 空 = 全部 | `tech` / `campus` / `business` / `creative`，其他值 422 |
+| `layout` | 空 = 全部 | `single-column` / `two-column` / `banner-header`，其他值 422 |
+| `q` | `""` | ≤50 字；不区分大小写匹配名称/描述/标签/作者 |
+| `sort` | `default` | `default`（按 `sortOrder` 升序）/ `popular`（按 `usageCount` 降序） |
+
+**响应** `ResumeTemplate[]`，只含 `status === "published"`。旧客户端读取的 `id/name/description/folderPath/thumbnail/author/link` 字段全部保留、语义不变（云端模板的 `folderPath` 为 `""`，旧客户端会忽略之）。
 
 ```json
 {
-  "id": "202501",
-  "name": "简洁模板-单栏",
-  "description": "简约而不简单的单栏简历模板。",
-  "folderPath": "templateA",
-  "thumbnail": "preview.jpg",
-  "author": "吃猫的鱼",
-  "link": "https://github.com/weidong-repo"
+  "id": "202602",
+  "name": "墨绿书卷 · 商务双栏",
+  "description": "云端动态模板:左侧填充色侧栏 + 衬线字体……",
+  "category": "business",
+  "tags": ["双栏", "衬线", "云端"],
+  "layout": "two-column",
+  "renderMode": "schema",
+  "folderPath": "",
+  "schemaConfig": { "version": 1, "layout": "two-column", "palette": { "primary": "#1f5f4a", "...": "..." } },
+  "thumbnail": "",
+  "author": "运营精选",
+  "link": "",
+  "status": "published",
+  "sortOrder": 60,
+  "usageCount": 12,
+  "createdAt": "2026-12-07T08:00:00+00:00",
+  "updatedAt": "2026-12-07T08:00:00+00:00"
 }
 ```
 
-`folderPath` 指向客户端内置的 Vue 组件目录，组件本身随客户端版本发布；服务端只负责分发"哪些模板可用"。当前 4 条（`templateA`–`templateD`）。
+`thumbnail`：内置模板为组件目录下的相对文件名（如 `preview.jpg`）；云端模板为 `""`（客户端自动渲染微缩预览）、`http(s)` 地址或 `data:image/{png|jpeg|webp|gif};base64,…`。
+
+### `POST /api/templates/{id}/use`（匿名）
+
+无请求体。**响应** `TemplateUsageResponse`：`{"id": "202601", "usageCount": 13, "counted": true}`。
+
+- 防刷：同一调用方（已登录按用户名，否则按 IP）对同一模板 **10 分钟内只计一次**，且每分钟最多计 **20 次**；超出时仍返回 200，`counted=false`，`usageCount` 为当前值。台账在进程内存，重启清零。
+- 模板不存在或未上架 → `404 {"detail":"模板不存在或未上架"}`
+
+### Schema 结构（`TemplateSchemaConfig`）
+
+服务端严格校验：**未知字段拒绝**、枚举/范围/颜色格式校验、序列化后 **≤16KB**；省略的嵌套对象/字段由服务端补默认值后入库。字段定义见附录 A。
+
+| 字段 | 取值 | 含义 |
+| --- | --- | --- |
+| `layout` | `single-column` / `two-column` / `banner-header` | 单栏 / 左右双栏 / 顶部通栏页眉 + 主栏与窄侧栏 |
+| `palette` | `#RRGGBB` ×6 | 主色/副色/正文/弱化/背景/分割线；用户「应用此模板」时主副色写入其简历设置，之后可自由改 |
+| `header.style` | `left` / `center` / `banner` | 页眉对齐或通栏色块 |
+| `sectionTitle.style` | `bar` / `underline` / `pill` / `minimal` | 分区标题装饰 |
+| `columns` | `sidebarWidth` 26–42（%）、`sidebarPosition`、`sidebarSections`、`sidebarTone` | 双栏/通栏布局的侧栏宽度、位置、承载分区、底色（`filled`/`tinted`/`plain`） |
+| `typography` | `fontFamily` `sans`/`serif`/`rounded`/`mono`、`fontSize` 12–18、`lineHeight` 1.2–2.2 | 字体族固定随模板；字号为应用时的默认值 |
+| `spacing` | `paragraph` 0–30、`section` 0–30、`pagePaddingX` 0–65、`pagePaddingY` 0–35 | 应用时写入用户简历设置的默认间距/页边距 |
+
+### `GET /api/admin/templates`（admin）
+
+**响应** `ResumeTemplate[]`：全部状态（`published` / `draft` / `archived`），按 `sortOrder` 升序，含 `usageCount`。
+
+### `POST /api/admin/templates` → 201（admin）
+
+**请求** `TemplateCreateRequest`（附录 A）→ **响应** `ResumeTemplate`。服务端生成 `id`（`tpl-` + 12 位十六进制）。
+
+- `renderMode: "schema"`（默认）：必须带 `schemaConfig`；顶层 `layout` 以 `schemaConfig.layout` 为准；`folderPath` 置空。
+- `renderMode: "builtin"`：必须带 `folderPath`（`^[A-Za-z0-9_-]+$`，指向客户端已内置的组件目录），不接受 `schemaConfig`。
+- `link` 只接受 `http(s)`；`thumbnail` 约束同上。全库上限 200 套。
+
+### `PUT /api/admin/templates/{id}`（admin）
+
+**请求** `TemplateUpdateRequest`（部分更新，未提供的字段不变）→ **响应** 更新后的 `ResumeTemplate`。上架/下架/归档即改 `status`，调整排序即改 `sortOrder`。
+
+- `renderMode`、`folderPath` 创建后不可改（请求模型中不存在这两个字段）。
+- 云端模板改布局请改 `schemaConfig.layout`；单改顶层 `layout` → 400。内置模板不接受 `schemaConfig` → 400。
+
+### `DELETE /api/admin/templates/{id}`（admin）
+
+**响应** `{"ok": true}`。内置模板 → `400 {"detail":"内置模板随客户端发布且可能被存量用户使用,不可删除;如需隐藏请下架或归档"}`。
+
+**错误（管理接口通用）**：`400` Schema/字段非法（`detail` 指明出错路径，如 `schemaConfig 非法:palette.primary — …`）/ `404 {"detail":"模板不存在"}` / `401 {"detail":"请先登录运营者账号"}` / `403 {"detail":"该操作仅限运营者账号"}`。鉴权先于请求体校验，匿名请求一律 401。增删改均写审计事件（见 §12）。
 
 ---
 
@@ -579,6 +667,9 @@ data: [DONE]
 | `llm_config_reset` | — | 清除在线配置 |
 | `user_disabled` / `user_enabled` | 目标用户名 | 后台启停用户 |
 | `password_reset` | 目标用户名 | 后台重置密码 |
+| `template_create` | `<id> <名称>` | 后台新建模板 |
+| `template_update` | `<id> <名称> → <状态>` | 后台编辑/上下架模板 |
+| `template_delete` | `<id> <名称>` | 后台删除模板 |
 
 **权限错误**：`401 {"detail":"请先登录运营者账号"}` / `403 {"detail":"该操作仅限运营者账号"}`
 
@@ -607,6 +698,18 @@ data: [DONE]
 两条路由都不出现在 `/docs` 的 schema 里。
 
 ---
+
+## 14. JD 体检与改写
+
+`POST /api/v1/resume/diagnose` 接收 ResumeDiagnoseRequest，返回 ResumeDiagnoseResponse。JD 长度 20–12000，关键词覆盖、量化密度、分区完整和描述规范分别占 50、20、15、15 分。coverageRate 取值 0–1。关闭模型或调用失败时返回 rule-only。
+
+`POST /api/v1/resume/tailor` 接收 ResumeTailorRequest，返回 ResumeTailorResponse。按 section 和 itemId 定位字段，技能按行分隔。新增数字或技术词标记 needs_confirmation。无模型时返回 local-fallback，两条接口均为 200，鉴权和限流同简历生成。
+
+## 15. 模拟面试
+
+仅登录用户可访问自己的记录，最多 50 场，超限返回 409。创建、回答和结束均限流。POST `/api/v1/interviews` 提交 InterviewCreateRequest（JD 10–12000 字，简历或单段经历必填，3–10 题），201 返回 InterviewSessionDetail。GET 集合返回 InterviewSessionMeta[]，GET 单条返回含全部轮次的详情，DELETE 成功返回 204。不存在或非本人返回 404。
+
+POST 子路径 `/turns` 提交 InterviewTurnRequest（1–8000 字）。SSE 按顺序发送 decision（action 为 follow_up、next_topic 或 wrap_up，topicIndex 从 0 起，followUpDepth 最多 2，briefNote 描述判定）、delta（text）和 done（turnId、status、currentTopicIndex）。收到 done 后可重新读取断点。wrap_up 后只可结束，POST `/finish` 提交 InterviewFinishRequest，返回 InterviewReport，重复结束返回已有报告。无模型时使用本地问题及五维评分。
 
 ## 附录 A 数据模型
 
@@ -715,6 +818,7 @@ interface GeneratedResumeData {
 
 interface KnowledgeHit {
   documentId: string; documentName: string; category: string; score: number;
+  snippet?: string | null;  // 命中分块前 120 字摘录
 }
 
 interface GeneratedResumeMeta {
@@ -759,7 +863,7 @@ interface KnowledgeBaseConfigUpdate {
   chunkSize: number;        // 50..2000
   chunkOverlap: number;     // 0..500
   retrievalTopK: number;    // 1..100
-  matchAlgorithm: "token-overlap" | "vector-cosine";
+  matchAlgorithm: "token-overlap" | "vector-cosine" | "hybrid-rrf";
   embeddingProvider: "local";
 }
 
@@ -773,6 +877,98 @@ interface PromptTemplate {
   id: string; name: string; style: string; targetAudience: string;
   description: string; systemPrompt: string;
 }
+
+// ============ 模板市场 ============
+
+type TemplateCategory = "tech" | "campus" | "business" | "creative";
+type TemplateLayout = "single-column" | "two-column" | "banner-header";
+type SectionKey = "personalInfo" | "education" | "projects" | "workExperience" | "skills" | "honors" | "summary";
+
+interface ResumeTemplate {
+  id: string; name: string; description: string;
+  category: TemplateCategory;
+  tags: string[];
+  layout: TemplateLayout;
+  renderMode: "builtin" | "schema";
+  folderPath: string;                          // builtin: 客户端组件目录; schema: ""
+  schemaConfig: TemplateSchemaConfig | null;   // 仅 schema
+  thumbnail: string; author: string; link: string;
+  status: "published" | "draft" | "archived";
+  sortOrder: number; usageCount: number;
+  createdAt: string; updatedAt: string;
+}
+
+interface TemplateSchemaConfig {
+  version: 1;
+  layout: TemplateLayout;
+  palette: TemplateSchemaPalette;
+  header: TemplateSchemaHeader;                // 省略时取默认
+  sectionTitle: TemplateSchemaSectionTitle;
+  columns: TemplateSchemaColumns;
+  typography: TemplateSchemaTypography;
+  spacing: TemplateSchemaSpacing;
+}
+
+interface TemplateSchemaPalette {              // 全部为 #RRGGBB
+  primary: string; secondary: string;
+  text: string;        // 默认 #333333
+  muted: string;       // 默认 #6b7280
+  background: string;  // 默认 #ffffff
+  divider: string;     // 默认 #e5e7eb
+}
+
+interface TemplateSchemaHeader {
+  style: "left" | "center" | "banner";           // 默认 left
+  showAvatar: boolean;                           // 默认 true
+  avatarShape: "circle" | "rounded" | "square";  // 默认 circle
+}
+
+interface TemplateSchemaSectionTitle { style: "bar" | "underline" | "pill" | "minimal" }
+
+interface TemplateSchemaColumns {
+  sidebarWidth: number;               // 26..42(%),默认 32
+  sidebarPosition: "left" | "right";  // 默认 left
+  sidebarSections: SectionKey[];      // 不可重复,≤7
+  sidebarTone: "filled" | "tinted" | "plain";
+}
+
+interface TemplateSchemaTypography {
+  fontFamily: "sans" | "serif" | "rounded" | "mono";
+  fontSize: number;    // 12..18
+  lineHeight: number;  // 1.2..2.2
+}
+
+interface TemplateSchemaSpacing {
+  paragraph: number;     // 0..30
+  section: number;       // 0..30
+  pagePaddingX: number;  // 0..65
+  pagePaddingY: number;  // 0..35
+}
+
+interface TemplateCreateRequest {
+  name: string;                    // 1..40
+  description?: string;            // ≤200
+  category?: TemplateCategory;     // 默认 campus
+  tags?: string[];                 // ≤8 个,单个 ≤16 字,自动去空去重
+  layout?: TemplateLayout;         // schema 模式下被 schemaConfig.layout 覆盖
+  renderMode?: "builtin" | "schema";  // 默认 schema
+  folderPath?: string;             // builtin 必填,^[A-Za-z0-9_-]*$
+  schemaConfig?: object | null;    // schema 必填,按 TemplateSchemaConfig 校验,≤16KB
+  thumbnail?: string;              // ≤300000 字符
+  author?: string;                 // ≤40
+  link?: string;                   // http(s),≤300
+  status?: "published" | "draft" | "archived";  // 默认 draft
+  sortOrder?: number;              // 0..100000,默认 100
+}
+
+interface TemplateUpdateRequest {  // 全部可选;renderMode/folderPath 不可改
+  name?: string; description?: string; category?: TemplateCategory;
+  tags?: string[]; layout?: TemplateLayout; schemaConfig?: object | null;
+  thumbnail?: string; author?: string; link?: string;
+  status?: "published" | "draft" | "archived"; sortOrder?: number;
+}
+
+interface TemplateUsageResponse { id: string; usageCount: number; counted: boolean }
 
 // ============ 模型服务配置 ============
 
@@ -806,6 +1002,147 @@ interface AdminEvent {
 
 ---
 
+```ts
+interface ResumeDiagnoseRequest {
+  resumeData: GeneratedResumeData;
+  jobDescription: string;
+  targetRole?: string;
+  enableLlm?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface AtsKeywordSummary {
+  matchedKeywords: (string)[];
+  missingKeywords: (string)[];
+  coverageRate: number;
+}
+interface AtsRuleCheck {
+  code: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+}
+interface JdEvidenceItem {
+  jdRequirement: string;
+  matchedQuote: string;
+  section: string;
+  matchLevel: 'strong' | 'partial' | 'missing';
+  gapAdvice: string;
+}
+interface DiagnoseMeta {
+  provider: 'llm' | 'rule-only';
+  fallbackReason: string;
+  latencyMs: number;
+}
+interface ResumeDiagnoseResponse {
+  atsScore: number;
+  keywordSummary: AtsKeywordSummary;
+  ruleChecks: (AtsRuleCheck)[];
+  evidenceMappings: (JdEvidenceItem)[];
+  overallAdvice: string;
+  meta: DiagnoseMeta;
+}
+interface ResumeTailorRequest {
+  resumeData: GeneratedResumeData;
+  jobDescription: string;
+  focusSections?: ('summary' | 'workExperience' | 'projects' | 'skills')[];
+  missingKeywords?: (string)[];
+  enableRag?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface ResumeDiffItem {
+  id: string;
+  section: 'summary' | 'workExperience' | 'projects' | 'skills';
+  itemId: number | null;
+  field: string;
+  label: string;
+  before: string;
+  after: string;
+  reason: string;
+  factCheckStatus: 'verified' | 'needs_confirmation';
+  warnings: (string)[];
+}
+interface TailorMeta {
+  provider: 'llm' | 'local-fallback';
+  fallbackReason: string;
+  knowledgeHits: (KnowledgeHit)[];
+  latencyMs: number;
+}
+interface ResumeTailorResponse {
+  diffs: (ResumeDiffItem)[];
+  meta: TailorMeta;
+}
+```
+
+```ts
+interface InterviewCreateRequest {
+  title?: string;
+  jobDescription: string;
+  resumeData?: GeneratedResumeData | null;
+  focusExperience?: string;
+  style?: 'gentle' | 'technical' | 'stress' | 'hr';
+  maxQuestions?: number;
+  enableRag?: boolean;
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewTurnRequest {
+  answer: string;
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewFinishRequest {
+  userLlm?: UserLlmConfig | null;
+}
+interface InterviewTopicPlan {
+  topic: string;
+  question: string;
+}
+interface InterviewTurn {
+  id: string;
+  role: 'assistant' | 'user';
+  content: string;
+  topicIndex: number;
+  followUpDepth: number;
+  action: 'follow_up' | 'next_topic' | 'wrap_up' | 'answer';
+}
+interface RubricDimensionScore {
+  key: 'technical_depth' | 'project_authenticity' | 'star_clarity' | 'jd_alignment' | 'adaptability';
+  name: string;
+  score: number;
+  comment: string;
+}
+interface InterviewTurnReview {
+  question: string;
+  answerSummary: string;
+  score: number;
+  improvedAnswerHint: string;
+}
+interface InterviewReport {
+  overallScore: number;
+  recommendation: 'strong_hire' | 'hire' | 'borderline' | 'no_hire';
+  dimensions: (RubricDimensionScore)[];
+  strengths: (string)[];
+  weaknesses: (string)[];
+  turnReviews: (InterviewTurnReview)[];
+  resumeFeedbackSuggestions: (string)[];
+  provider: 'llm' | 'local-fallback';
+}
+interface InterviewSessionMeta {
+  id: string;
+  title: string;
+  style: 'gentle' | 'technical' | 'stress' | 'hr';
+  status: 'in_progress' | 'completed';
+  currentTopicIndex: number;
+  maxQuestions: number;
+  createdAt: string;
+  updatedAt: string;
+}
+interface InterviewSessionDetail extends InterviewSessionMeta {
+  plan: (InterviewTopicPlan)[];
+  turns: (InterviewTurn)[];
+  knowledgeHits: (KnowledgeHit)[];
+  report: InterviewReport | null;
+}
+```
+
 ## 附录 B 客户端接入要点
 
 现有前端（`client/src`）的实现约定，新客户端照抄即可少踩坑。
@@ -831,18 +1168,22 @@ interface AdminEvent {
 
 ### B.3 模板列表
 
-`client/src/utils/getTemplates.ts`：先请求 `GET /api/templates`，为空或不可达时回退到随客户端打包的 `/templates.json`（离线桌面端可用）。
+`client/src/utils/getTemplates.ts`：先请求 `GET /api/templates`（成功后写入本地缓存 `localStorage["templates.cache.v1"]`）；为空或不可达时依次回退到本地缓存、随客户端打包的 `/templates.json`（离线桌面端可用，内含 3 套云端种子模板）。旧格式条目缺 `renderMode` 时按 `builtin` 处理。
+
+- `renderMode: "builtin"` → 按 `folderPath` 加载 `src/template/<folderPath>/index.vue`；客户端没有该组件时该条目不显示。
+- `renderMode: "schema"` → `src/template/SchemaRenderer.vue` 按 `schemaConfig` 渲染，预览与 PDF 导出共用同一组件。
+- 「应用此模板」时调用 `POST /api/templates/{id}/use`（失败静默）；云端模板会把其主副色/字号/间距写入用户简历设置。
 
 ### B.4 前端路由与接口映射
 
 | 路由 | 名称 | 主要接口 |
 | --- | --- | --- |
 | `/` | 简历制作 | `generate-resume`、`export-resume/docx`、`profiles*` |
-| `/template` | 模板市场 | `templates` |
+| `/template` | 模板市场 | `templates`、`templates/{id}/use` |
 | `/agent` | 智能体工作台 | `chat`（SSE） |
 | `/setting` | 网站配置 | `health`、本地服务端地址设置 |
 | `/me` | 我的 | `auth/*`、`profiles*`、`llm-config*`（BYOK 本地存储） |
-| `/admin` | 运营后台 | `admin/*`、`llm-config*`、`knowledge-base/*` |
+| `/admin` | 运营后台 | `admin/*`（含 `admin/templates*`）、`llm-config*`、`knowledge-base/*` |
 | `/aiDeep` | AI 深度交流 | `chat`（SSE） |
 | `/auth` | 注册/登录 | `auth/register`、`auth/login` |
 
@@ -864,5 +1205,8 @@ interface AdminEvent {
 | 令牌有效期 | 7 天滑动 | `config.py` `token_ttl_days` |
 | 登录失败锁定 | 5 次 / 15 分钟 | `config.py` `lockout_threshold` / `lockout_minutes` |
 | 审计事件默认返回 | 100 条（上限 500） | `routes/admin.py` |
+| 模板 `schemaConfig` | 16 KB | `services/template_market_store.py` |
+| 模板总数 | 200 套 | 同上 |
+| 模板使用计数去重 | 同一调用方同一模板 10 分钟 1 次；每分钟 ≤20 次 | `routes/templates.py` `UsageGuard` |
 
 环境变量的完整清单与部署侧含义见 [OPS.md §6.2](OPS.md)。

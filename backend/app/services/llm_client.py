@@ -1,39 +1,7 @@
-"""LLM client — OpenAI-compatible API caller with tolerant JSON parsing.
+"""Compatibility exports for OpenAI-compatible model callers."""
 
-LLMs are asked for JSON but don't always comply (markdown fences, prose around
-the object). `parse_json_from_llm` handles the common failure modes; a single
-retry gives the model a second chance before the caller falls back to local
-generation.
-"""
-
-from __future__ import annotations
-
-import json
-import logging
 from typing import Any, Dict, Optional
-
-import httpx
-
-from app.config import settings
-
-logger = logging.getLogger(__name__)
-
-_client: Optional[httpx.AsyncClient] = None
-
-
-def get_client() -> httpx.AsyncClient:
-    """Shared AsyncClient (connection pool reuse across requests)."""
-    global _client
-    if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(timeout=settings.llm_timeout)
-    return _client
-
-
-async def close_client() -> None:
-    global _client
-    if _client is not None and not _client.is_closed:
-        await _client.aclose()
-    _client = None
+import json
 
 
 def parse_json_from_llm(content: str) -> Dict[str, Any]:
@@ -116,65 +84,16 @@ async def call_openai_compatible(
     temperature: float = 0.4,
     expect_json: bool = True,
 ) -> Dict[str, Any] | None:
-    """Call an OpenAI-compatible chat completion API and return parsed JSON.
+    from app.core.config_resolver import resolve_llm_config, ResolvedLlmConfig
+    from app.core.llm_gateway import get_llm_gateway
 
-    Retries once on invalid JSON. Returns None when LLM is not configured.
-    Raises RuntimeError on transport/HTTP errors (caller decides fallback).
-    """
-    url = api_url or settings.llm_api_url
-    key = api_key or settings.llm_api_key
-    mdl = model or settings.llm_model
-
-    if not url or not key:
+    cfg = resolve_llm_config()
+    config = ResolvedLlmConfig(api_url or cfg.api_url, api_key or cfg.api_key, model or cfg.model, cfg.source)
+    if not config.ready:
         return None
-
-    payload: Dict[str, Any] = {
-        "model": mdl,
-        "temperature": temperature,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt},
-        ],
-    }
+    messages = [dict(role='system', content=system_prompt), dict(role='user', content=user_prompt)]
+    gateway = get_llm_gateway()
     if expect_json:
-        payload["response_format"] = {"type": "json_object"}
-
-    last_error: Exception | None = None
-    for attempt in (1, 2):
-        try:
-            response = await get_client().post(
-                url,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {key}",
-                },
-                json=payload,
-            )
-        except httpx.TimeoutException as exc:
-            raise RuntimeError(f"LLM API 请求超时（{settings.llm_timeout:.0f}秒）") from exc
-        except httpx.ConnectError as exc:
-            raise RuntimeError(f"无法连接到 LLM API: {url}") from exc
-
-        if not response.is_success:
-            raise RuntimeError(f"LLM API 错误: {response.status_code} {response.text[:200]}")
-
-        try:
-            result = response.json()
-        except json.JSONDecodeError as exc:
-            raise RuntimeError("LLM API 返回了非 JSON 响应(可能是网关错误页)") from exc
-
-        choices = result.get("choices") or [{}]
-        content = (choices[0].get("message") or {}).get("content")
-        if not content:
-            raise RuntimeError("LLM response missing content")
-
-        if not expect_json:
-            return {"content": content}
-
-        try:
-            return parse_json_from_llm(content)
-        except ValueError as exc:
-            last_error = exc
-            logger.warning("LLM JSON parse failed (attempt %d/2): %s", attempt, exc)
-
-    raise RuntimeError(f"LLM 输出无法解析为 JSON(已重试): {last_error}")
+        return await gateway.complete_json(messages, config=config, temperature=temperature,
+                                           response_format={'type': 'json_object'})
+    return {'content': await gateway.complete_text(messages, config=config, temperature=temperature)}

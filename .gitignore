@@ -19,3 +19,8 @@ client/dist/
 # 发行包构建产物
 dist-release/
 .zcode/
+
+# 运行期数据库(模板市场等,首次启动自动建库并导入种子)
+backend/data/*.sqlite3
+backend/data/*.sqlite3-wal
+backend/data/*.sqlite3-shm

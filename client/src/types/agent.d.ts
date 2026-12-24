@@ -97,6 +97,16 @@ export interface GeneratedResumeData {
   summary: string;
 }
 
+export interface KnowledgeHit {
+  documentId: string;
+  documentName: string;
+  category: string;
+  /** Ranking score; scale depends on matchAlgorithm, only comparable within one response */
+  score: number;
+  /** First ~120 chars of the matched chunk (plain text); absent on older servers */
+  snippet?: string | null;
+}
+
 export interface GeneratedResumeResponse {
   resumeData: GeneratedResumeData;
   meta: {
@@ -104,11 +114,6 @@ export interface GeneratedResumeResponse {
     templateId: string;
     templateName: string;
     fallbackReason?: string;
-    knowledgeHits: Array<{
-      documentId: string;
-      documentName: string;
-      category: string;
-      score: number;
-    }>;
+    knowledgeHits: KnowledgeHit[];
   };
 }

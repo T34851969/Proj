@@ -15,11 +15,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
-import threading
 import uuid
-from contextlib import contextmanager
+from app.storage.sqlite import SQLiteDatabase
 from datetime import datetime, timezone
-from typing import Any, Iterator, Optional
+from typing import Any, Optional
 
 from app.config import settings
 
@@ -39,37 +38,10 @@ CREATE TABLE IF NOT EXISTS resume_profiles (
 CREATE INDEX IF NOT EXISTS idx_resume_profiles_user ON resume_profiles(user_id);
 """
 
-_init_lock = threading.Lock()
-_initialized = False
 
-
-@contextmanager
-def _connect() -> Iterator[sqlite3.Connection]:
-    global _initialized
-    path = settings.profiles_db_path
-    path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=30.0)
-    conn.row_factory = sqlite3.Row
-    try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA busy_timeout=30000")
-        if not _initialized:
-            with _init_lock:
-                if not _initialized:
-                    conn.executescript(_SCHEMA)
-                    _initialized = True
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
-def init_db() -> None:
-    with _connect() as conn:
-        conn.executescript(_SCHEMA)
+db = SQLiteDatabase(lambda: settings.profiles_db_path, [], schema=_SCHEMA, row_factory=sqlite3.Row)
+_connect = db.connection
+init_db = db.init_db
 
 
 def _now() -> str:

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter
 
 from app.config import settings
+from app.core.config_resolver import resolve_llm_config
 from app.models.schemas import HealthResponse
 
 router = APIRouter()
@@ -14,7 +15,7 @@ router = APIRouter()
 async def health_check():
     provider = (
         "llm-configured"
-        if (settings.llm_api_url and settings.llm_api_key)
+        if resolve_llm_config().ready
         else "local-fallback"
     )
     from app.services import embedding_service

@@ -69,13 +69,37 @@
                 <small>适用场景：{{ selectedTemplate.targetAudience }}</small>
               </div>
               <div class="inline-switch">
-                <span>启用知识库检索增强（RAG）</span>
+                <span class="label-with-help">
+                  启用知识库检索增强（RAG）
+                  <a-tooltip :title="ragHelpText">
+                    <question-circle-outlined class="help-icon" />
+                  </a-tooltip>
+                </span>
                 <a-switch v-model:checked="agentConfig.enableRag" />
               </div>
-              <div class="inline-switch" style="margin-top: 12px;">
+              <div class="inline-switch word-count-row">
                 <span>简历正文字数控制</span>
-                <a-slider v-model:value="agentConfig.wordCount" :min="300" :max="2000" :step="50" style="flex: 1; margin-left: 16px;" />
-                <span style="min-width: 50px; text-align: right;">{{ agentConfig.wordCount }} 字</span>
+                <div class="word-count-control">
+                  <a-slider
+                    v-model:value="agentConfig.wordCount"
+                    :min="300"
+                    :max="2000"
+                    :step="50"
+                    class="word-count-slider"
+                  />
+                  <a-input-number
+                    :value="agentConfig.wordCount"
+                    :min="300"
+                    :max="2000"
+                    :step="50"
+                    :precision="0"
+                    size="small"
+                    addon-after="字"
+                    class="word-count-input"
+                    @update:value="handleWordCountInput"
+                    @blur="handleWordCountBlur"
+                  />
+                </div>
               </div>
             </div>
 
@@ -103,7 +127,8 @@
             </div>
           </a-tab-pane>
 
-          <a-tab-pane v-if="!isMobile" key="knowledge" tab="知识库管理">
+          <a-tab-pane key="jd-tailor" tab="JD 体检与改写"><JdDiagnosisPanel /></a-tab-pane>
+          <a-tab-pane v-if="!isMobile && isAdmin" key="knowledge" tab="知识库管理">
             <KnowledgeBasePanel />
           </a-tab-pane>
 
@@ -112,7 +137,7 @@
           </a-tab-pane>
         </a-tabs>
 
-        <div class="action-bar">
+        <div v-if="activeTab !== 'jd-tailor'" class="action-bar">
           <a-tooltip
             :title="health.status.value === 'down' ? '服务端离线，连接后可用' : '按当前档案数据与生成策略调用智能体'"
           >
@@ -128,169 +153,86 @@
         </div>
       </section>
 
-      <section class="right-panel">
-        <div class="result-header">
-          <div>
-            <h2>生成结果预览</h2>
-            <p>生成后可直接写回简历编辑器，再继续手工微调。</p>
-          </div>
-          <div class="result-actions">
-            <a-button :disabled="!generatedResult" @click="applyResultToResume">应用到编辑器</a-button>
-            <a-button type="primary" ghost :disabled="!generatedResult" @click="goToResumeEditor">
-              去简历编辑页
-            </a-button>
-          </div>
-        </div>
-
-        <a-spin :spinning="pageLoading">
-          <div class="status-cards">
-            <div class="mini-card">
-              <span>模板数量</span>
-              <strong>{{ templates.length }}</strong>
-            </div>
-            <div class="mini-card">
-              <span>当前生成模式</span>
-              <strong>{{ generatedResult?.meta.provider || '未生成' }}</strong>
-            </div>
-          </div>
-
-          <a-empty v-if="!generatedResult" description="还没有生成结果，确认档案信息后点击生成" />
-
-          <template v-else>
-            <a-alert
-              v-if="generatedResult.meta.fallbackReason"
-              type="warning"
-              show-icon
-              class="fallback-alert"
-              :message="`本次为本地回退生成：${generatedResult.meta.fallbackReason}`"
-              description="在「模型服务」中配置可用的模型接口后即可获得 AI 生成结果。"
-            />
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>生成元信息</h3>
-                <a-tag class="template-style-tag" color="blue">{{ generatedResult.meta.templateName }}</a-tag>
-              </div>
-              <p>生成提供方：{{ generatedResult.meta.provider }}</p>
-              <div class="tag-list">
-                <a-tag
-                  v-for="item in generatedResult.meta.knowledgeHits"
-                  :key="item.documentId"
-                  class="knowledge-hit-tag"
-                  color="processing"
-                >
-                  {{ item.documentName }} · {{ item.category }} · {{ item.score }}
-                </a-tag>
-              </div>
-            </div>
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>个人总结</h3>
-              </div>
-              <p class="multiline">{{ generatedResult.resumeData.summary }}</p>
-            </div>
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>基本信息</h3>
-              </div>
-              <div class="info-grid">
-                <div><span>姓名</span><strong>{{ generatedResult.resumeData.personalInfo.name || '-' }}</strong></div>
-                <div><span>岗位</span><strong>{{ generatedResult.resumeData.personalInfo.applicationPosition || '-' }}</strong></div>
-                <div><span>学校</span><strong>{{ generatedResult.resumeData.personalInfo.university || '-' }}</strong></div>
-                <div><span>专业</span><strong>{{ generatedResult.resumeData.personalInfo.major || '-' }}</strong></div>
-              </div>
-            </div>
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>教育经历</h3>
-              </div>
-              <div v-for="item in generatedResult.resumeData.education" :key="item.id" class="result-item">
-                <strong>{{ item.school || '未填写学校' }}</strong>
-                <span>{{ item.degree }} {{ item.major }}</span>
-                <small>{{ item.startDate }} - {{ item.endDate }}</small>
-              </div>
-            </div>
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>项目经历</h3>
-              </div>
-              <a-empty v-if="generatedResult.resumeData.projects.length === 0" description="暂无项目经历" />
-              <div v-for="item in generatedResult.resumeData.projects" :key="item.id" class="result-item">
-                <strong>{{ item.projectName }}</strong>
-                <span>{{ item.role }}</span>
-                <small>{{ item.startDate }} - {{ item.endDate }}</small>
-                <p class="multiline">{{ item.description }}</p>
-              </div>
-            </div>
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>工作经历</h3>
-              </div>
-              <a-empty v-if="generatedResult.resumeData.workExperience.length === 0" description="暂无工作经历" />
-              <div v-for="item in generatedResult.resumeData.workExperience" :key="item.id" class="result-item">
-                <strong>{{ item.company }}</strong>
-                <span>{{ item.position }}</span>
-                <small>{{ item.startDate }} - {{ item.endDate }}</small>
-                <p class="multiline">{{ item.description }}</p>
-              </div>
-            </div>
-
-            <div class="result-card">
-              <div class="card-head">
-                <h3>技能与奖项</h3>
-              </div>
-              <div class="tag-list">
-                <a-tag v-for="item in generatedResult.resumeData.skills" :key="item.id" class="skill-tag" color="cyan">
-                  {{ item.skillName }}
-                </a-tag>
-              </div>
-              <div class="result-item" v-for="item in generatedResult.resumeData.honors" :key="item.id">
-                <strong>{{ item.honorName }}</strong>
-                <p class="multiline">{{ item.description }}</p>
-              </div>
-            </div>
-          </template>
-        </a-spin>
-      </section>
+      <GeneratedResultPreview v-if="activeTab !== 'jd-tailor'" :generated-result="generatedResult"
+        :template-count="templates.length" :page-loading="pageLoading" :is-admin="isAdmin"
+        :last-run-rag-enabled="lastRunRagEnabled" @apply="applyResultToResume" @edit="goToResumeEditor" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { message } from "ant-design-vue";
+import { QuestionCircleOutlined } from "@ant-design/icons-vue";
 import { useRouter } from "vue-router";
-import { generateResume, getPromptTemplates } from "../../api/agentAPI";
+import { generateResume } from '../../api/resume'
+import { getPromptTemplates } from '../../api/templates'
+import { buildGenerateRequestFromStore } from '../../utils/resumeMapper'
+import GeneratedResultPreview from './components/GeneratedResultPreview.vue'
 import { useResumeStore } from "../../store";
 import { useBackendHealth } from "../../composables/useBackendHealth";
 import { useIsMobile } from "../../composables/useIsMobile";
+import { useSessionUser } from "../../composables/useSessionUser";
 import { sectionLabels } from "../../constants/sectionLabels";
-import { getSessionUser } from "../../utils/auth";
+import JdDiagnosisPanel from "./components/JdDiagnosisPanel.vue";
 import KnowledgeBasePanel from "./components/KnowledgeBasePanel.vue";
 import ModelConfigPanel from "./components/ModelConfigPanel.vue";
-import type { GeneratedResumeResponse, PromptTemplate, ResumeGenerateRequest } from "../../types/agent";
+import type { GeneratedResumeResponse, PromptTemplate } from "../../types/agent";
 
 const router = useRouter();
 const resumeStore = useResumeStore();
 const health = useBackendHealth();
 // 移动端核心链路版不透出运营类面板(知识库/模型服务)
 const { isMobile } = useIsMobile();
-// 模型服务配置仅运营者可见(后端接口另有 admin 鉴权兜底)
-const isAdmin = getSessionUser()?.role === "admin";
+// 知识库写操作与模型服务配置仅运营者可见(后端另有 admin 鉴权兜底);随登录/切号即时刷新
+const { isAdmin } = useSessionUser();
 
 const activeTab = ref("strategy");
 const generating = ref(false);
 const pageLoading = ref(false);
 const templates = ref<PromptTemplate[]>([]);
 const generatedResult = ref<GeneratedResumeResponse | null>(null);
+// 记录发起生成时的 RAG 开关,结果区据此区分"未启用"与"启用但未命中"(生成后再拨开关不影响已出结果的说明)
+const lastRunRagEnabled = ref(false);
+
+// 管理类 tab 被隐藏(切成普通账号 / 窄屏)时回到生成策略,避免停在不存在的面板上
+watch([isAdmin, isMobile], () => {
+  if (["knowledge", "model"].includes(activeTab.value) && (isMobile.value || !isAdmin.value)) {
+    activeTab.value = "strategy";
+  }
+});
+
+const ragHelpText = computed(() =>
+  `开启后，AI 会先从知识库里挑出与目标岗位最相关的优秀范文、写法规范和岗位 JD 片段作为参考再写简历；生成结果里会列出参考了哪些资料。${
+    isAdmin.value ? "资料可在「知识库管理」中维护。" : "知识库由管理员统一维护。"
+  }`
+);
 
 // 生成策略直接落在简历档案上,随档案保存与切换
 const agentConfig = computed(() => resumeStore.agentConfig);
+
+const WORD_COUNT_MIN = 300;
+const WORD_COUNT_MAX = 2000;
+const WORD_COUNT_DEFAULT = 800;
+
+function handleWordCountInput(val: number | string | null) {
+  if (val === null || val === "") return;
+  const num = Number(val);
+  if (!Number.isFinite(num)) return;
+  // 输入过程中在合法范围内即时联动滑块;越界值等失焦或回车时再钳制,避免键入多位数字被中途改写
+  if (num >= WORD_COUNT_MIN && num <= WORD_COUNT_MAX) {
+    agentConfig.value.wordCount = Math.round(num);
+  }
+}
+
+function handleWordCountBlur() {
+  const num = Number(agentConfig.value.wordCount);
+  if (!Number.isFinite(num)) {
+    agentConfig.value.wordCount = WORD_COUNT_DEFAULT;
+    return;
+  }
+  agentConfig.value.wordCount = Math.min(WORD_COUNT_MAX, Math.max(WORD_COUNT_MIN, Math.round(num)));
+}
 
 const templateOptions = computed(() =>
   templates.value.map((item) => ({
@@ -332,58 +274,8 @@ const sectionCounts = computed(() => [
 ]);
 
 // 从当前简历档案 + 生成策略组装请求,不再维护第二份表单
-function buildGenerateRequest(): ResumeGenerateRequest {
-  const info = resumeStore.personalInfo;
-  return {
-    name: info.name,
-    gender: info.gender,
-    age: info.age,
-    phone: info.phone,
-    email: info.email,
-    website: info.website,
-    school: info.university,
-    major: info.major,
-    degree: resumeStore.education[0]?.degree || "",
-    politicalStatus: info.politicalStatus,
-    applicationPosition: info.applicationPosition,
-    targetRole: agentConfig.value.targetRole || info.applicationPosition,
-    targetIndustry: agentConfig.value.targetIndustry,
-    ranking: agentConfig.value.ranking,
-    courses: agentConfig.value.courses,
-    skillsText: resumeStore.skills.map((item) => item.skillName).filter(Boolean).join("\n"),
-    honorsText: resumeStore.honors.map((item) => item.honorName).filter(Boolean).join("\n"),
-    interests: agentConfig.value.interests,
-    selfIntroduction: resumeStore.summary,
-    templateId: agentConfig.value.templateId,
-    enableRag: agentConfig.value.enableRag,
-    wordCount: agentConfig.value.wordCount,
-    educationExperiences: resumeStore.education.map((item) => ({
-      school: item.school,
-      degree: item.degree,
-      major: item.major,
-      startDate: item.startDate,
-      endDate: item.endDate
-    })),
-    workExperiences: resumeStore.workExperience.map((item) => ({
-      company: item.company,
-      position: item.position,
-      startDate: item.startDate || "",
-      endDate: item.endDate || "",
-      description: item.description
-    })),
-    projectExperiences: resumeStore.projects.map((item) => ({
-      projectName: item.projectName,
-      role: item.role,
-      startDate: item.startDate,
-      endDate: item.endDate,
-      briefIntroduction: item.briefIntroduction,
-      description: item.description
-    }))
-  };
-}
-
 function validateGenerate() {
-  const request = buildGenerateRequest();
+  const request = buildGenerateRequestFromStore(resumeStore);
   if (!request.name.trim()) {
     message.warning("请先在简历档案中填写姓名");
     return false;
@@ -423,7 +315,10 @@ async function handleGenerate() {
 
   generating.value = true;
   try {
-    generatedResult.value = await generateResume(buildGenerateRequest());
+    const request = buildGenerateRequestFromStore(resumeStore);
+    const result = await generateResume(request);
+    lastRunRagEnabled.value = request.enableRag;
+    generatedResult.value = result;
     message.success("智能体已生成结构化简历");
   } catch (error) {
     console.error(error);
@@ -436,6 +331,7 @@ async function handleGenerate() {
 function applyResultToResume() {
   if (!generatedResult.value) return;
   resumeStore.applyGeneratedResume(generatedResult.value.resumeData);
+  message.success('已将智能生成结果应用到当前简历');
 }
 
 function goToResumeEditor() {
@@ -461,13 +357,14 @@ onMounted(() => {
   min-height: calc(100vh - 108px);
 }
 
-.left-panel,
-.right-panel {
+.left-panel {
   border-radius: 22px;
   border: 1px solid var(--border-color);
   background: var(--panel-gradient);
   box-shadow: var(--panel-shadow);
 }
+
+.left-panel:only-child { grid-column: 1 / -1; }
 
 .left-panel {
   padding: 22px;
@@ -476,13 +373,7 @@ onMounted(() => {
   min-height: 0;
 }
 
-.right-panel {
-  padding: 22px;
-  overflow-y: auto;
-}
-
-.panel-header,
-.result-header {
+.panel-header {
   display: flex;
   justify-content: space-between;
   gap: 16px;
@@ -490,18 +381,12 @@ onMounted(() => {
 }
 
 .panel-header h1,
-.result-header h2,
-.card-head h3,
-.result-item strong,
-.template-card strong,
-.mini-card strong {
+.template-card strong {
   margin: 0;
   color: var(--text-color);
 }
 
 .panel-header p,
-.result-header p,
-.result-card > p,
 .template-card p,
 .source-tip {
   margin: 6px 0 0;
@@ -545,15 +430,34 @@ onMounted(() => {
 }
 
 .section-title,
-.card-tools,
-.card-head,
 .template-title,
-.result-actions,
 .inline-switch {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.word-count-row {
+  margin-top: 12px;
+}
+
+.word-count-control {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.word-count-slider {
+  flex: 1;
+  margin: 0 4px;
+}
+
+.word-count-input {
+  width: 112px;
+  flex-shrink: 0;
 }
 
 .section-title {
@@ -630,29 +534,13 @@ onMounted(() => {
   margin-bottom: 12px;
 }
 
-.result-card,
-.template-card,
-.mini-card {
+.template-card {
   border-radius: 14px;
   border: 1px solid var(--border-color);
   background: var(--inset-bg-strong);
 }
 
-.result-card {
-  padding: 16px;
-}
-
-.result-card + .result-card {
-  margin-top: 14px;
-}
-
-.card-tools {
-  margin-bottom: 12px;
-  color: var(--text-color);
-}
-
-.template-card p,
-.result-item p {
+.template-card p {
   white-space: pre-wrap;
   line-height: 1.7;
   color: var(--text-muted);
@@ -667,46 +555,6 @@ onMounted(() => {
   color: var(--text-color);
 }
 
-.config-grid,
-.status-cards,
-.info-grid {
-  display: grid;
-  gap: 12px;
-}
-
-.config-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.mini-card,
-.info-grid > div {
-  padding: 14px;
-  border-radius: 14px;
-  background: var(--inset-bg-strong);
-  border: 1px solid var(--border-color);
-}
-
-.mini-card span,
-.info-grid span {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--text-muted);
-  font-size: 12px;
-}
-
-.mini-card strong,
-.info-grid strong {
-  color: var(--text-color);
-  font-size: 15px;
-}
-
-.result-item span,
-.result-item small {
-  margin: 4px 0 0;
-  display: block;
-  color: var(--text-muted);
-}
-
 .action-bar {
   display: flex;
   justify-content: flex-end;
@@ -714,37 +562,27 @@ onMounted(() => {
   padding-top: 10px;
 }
 
-.result-header {
-  margin-bottom: 18px;
-}
-
-.fallback-alert {
-  margin-bottom: 14px;
-}
-
-.status-cards {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin-bottom: 16px;
-}
-
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .status-tag,
 .template-style-tag,
-.knowledge-hit-tag,
-.skill-tag,
 .count-tag {
   border: 1px solid var(--border-color) !important;
   background: var(--inset-bg-strong) !important;
   color: var(--text-color) !important;
 }
 
-.result-item + .result-item {
-  margin-top: 12px;
+.label-with-help {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.help-icon {
+  color: var(--text-muted);
+  cursor: help;
+}
+
+.help-icon:hover {
+  color: var(--primary-color);
 }
 
 @media (max-width: 1380px) {
@@ -753,78 +591,62 @@ onMounted(() => {
   }
 }
 
+
 @media (max-width: 768px) {
   .agent-page {
-    min-height: 100svh;
-    padding: 12px;
-  }
+      min-height: 100svh;
+      padding: 12px;
+    }
 
   .workspace {
-    display: block;
-    min-height: 0;
-  }
+      display: block;
+      min-height: 0;
+    }
 
-  .left-panel,
-  .right-panel {
-    padding: 14px;
-    border-radius: 14px;
-  }
-
-  .right-panel {
-    margin-top: 12px;
-  }
+  .left-panel {
+      padding: 14px;
+      border-radius: 14px;
+    }
 
   .panel-header,
-  .result-header,
   .section-title,
-  .card-tools,
-  .card-head,
   .template-title,
-  .result-actions,
   .inline-switch,
   .action-bar {
-    align-items: stretch;
-    flex-direction: column;
-  }
+      align-items: stretch;
+      flex-direction: column;
+    }
 
   .panel-header h1 {
-    font-size: 22px;
-    line-height: 1.25;
-  }
-
-  .result-header h2 {
-    font-size: 20px;
-  }
+      font-size: 22px;
+      line-height: 1.25;
+    }
 
   .status-box {
-    min-width: 0;
-    text-align: left;
-  }
+      min-width: 0;
+      text-align: left;
+    }
 
   .form-section {
-    padding: 14px;
-    border-radius: 12px;
-  }
+      padding: 14px;
+      border-radius: 12px;
+    }
 
-  .grid-two,
-  .config-grid,
-  .status-cards,
-  .info-grid {
-    grid-template-columns: 1fr;
-  }
+  .grid-two {
+      grid-template-columns: 1fr;
+    }
 
-  .result-actions :deep(.ant-btn),
   .action-bar :deep(.ant-btn),
   .form-section > :deep(.ant-btn) {
-    width: 100%;
-  }
+      width: 100%;
+    }
 
   .editor-tabs :deep(.ant-tabs-nav) {
-    overflow-x: auto;
-  }
+      overflow-x: auto;
+    }
 
   .editor-tabs :deep(.ant-tabs-nav-list) {
-    min-width: max-content;
-  }
+      min-width: max-content;
+    }
 }
 </style>

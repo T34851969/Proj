@@ -1,6 +1,6 @@
 import { createApp } from 'vue';
 import { createPinia } from 'pinia';
-import Antd from 'ant-design-vue';
+import Antd, { message } from 'ant-design-vue';
 import App from './App.vue';
 import 'ant-design-vue/dist/reset.css';
 // Font Awesome(简历模板 C/D 的联系方式/分区图标)
@@ -38,6 +38,8 @@ async function bootstrap() {
   app.use(pinia);
   app.directive('lazy', lazyLoad);
   app.use(Antd);
+  // 限制全局轻提示同时堆叠条数,避免离线/连点刷屏
+  message.config({ maxCount: 3 });
   app.mount('#app');
 }
 
