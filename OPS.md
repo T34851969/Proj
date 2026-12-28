@@ -12,7 +12,8 @@
 | 服务端 | Python 3.11+ / FastAPI / SQLite，单进程 | 端口 8000，同时托管 Web 前端静态页，**零外部依赖**（无 Redis/消息队列/独立 DB） |
 | Web 前端 | Vue 3.5 + Ant Design Vue 4 + Pinia | 由服务端托管，浏览器直接访问即为完整产品 |
 | Windows 桌面端 | Tauri 2 壳 + 内嵌后端运行时 | 安装包自带后端（约 120MB），双击即用，不依赖服务器 |
-| Android 端 | Tauri 2 Android 壳（APK） | 连接远程服务器使用，账号与云端档案跨端同步；Linux 桌面壳仍为骨架 |
+| Linux 桌面端 | Tauri 2 桌面端（deb / rpm / AppImage） | 正式发行包，与服务端共用同一产品代码 |
+| Android 端 | Tauri 2 Android 壳（APK） | 连接远程服务器使用，账号与云端档案跨端同步 |
 
 - **唯一进程**：`uvicorn app.main:app`，默认 `127.0.0.1:8000`（`HOST`/`PORT` 可改）。
 - 浏览器访问 `http://<host>:8000/` = 前端；`/api/*` = 接口；`/docs` = Swagger。
