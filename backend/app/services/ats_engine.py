@@ -10,11 +10,43 @@ TOKEN = re.compile(r'(?<![\w.])(?:\.NET|[a-z][a-z\d]*(?:[.-][a-z\d]+)*(?:\+\+|#)
 NUMBER = re.compile(r'\d+(?:\.\d+)?(?:[%％万亿千倍年]|ms|秒|毫秒|GB|MB|QPS)?', re.I)
 STOP = set('a an and the of for in on or to is with experience years using we are you'.split())
 
+# 字母与数字之间的空格/连字符/点号差异不影响术语判定（Vue 3、vue-3、Vue3 视为同一术语）
+LETTER_DIGIT_SPACE = re.compile(r'(?<=[A-Za-z])\s+(?=\d)')
+# 常见拆写成两段的复合技术名词，先合并再参与分词
+COMPOUND_TERMS = (
+    (re.compile(r'\bnode\s*\.?\s*js\b', re.I), 'Node.js'),
+    (re.compile(r'\bspring\s*boot\b', re.I), 'SpringBoot'),
+    (re.compile(r'\bspring\s*cloud\b', re.I), 'SpringCloud'),
+    (re.compile(r'\breact\s*native\b', re.I), 'ReactNative'),
+)
+# 业内常用缩写/别名，归一化到同一检索键
+ALIASES = {
+    'k8s': 'kubernetes',
+    'postgres': 'postgresql',
+    'golang': 'go',
+    'vuejs': 'vue',
+    'reactjs': 'react',
+}
+
+
+def normalize_text(text):
+    for pattern, replacement in COMPOUND_TERMS:
+        text = pattern.sub(replacement, text)
+    return LETTER_DIGIT_SPACE.sub('', text)
+
+
+def term_key(term):
+    key = term.lower().replace('.', '').replace('-', '').replace('_', '')
+    return ALIASES.get(key, key)
+
 
 def keywords(text):
-    words = [w for w in TOKEN.findall(text) if w.lower() not in STOP]
+    words = [w for w in TOKEN.findall(normalize_text(text)) if w.lower() not in STOP]
     words.extend(w for w in TERMS if w in text)
-    return {w.lower(): w for w in words}
+    result = {}
+    for w in words:
+        result.setdefault(term_key(w), w)
+    return result
 
 
 def sections(resume):
