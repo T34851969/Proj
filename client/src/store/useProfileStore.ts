@@ -10,7 +10,7 @@
  * 编辑态始终在 useResumeStore,本 store 只负责"当前编辑的是哪份档案"。
  */
 import { defineStore } from 'pinia';
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import { message } from 'ant-design-vue';
 import { useResumeStore } from './useResumeStore';
 import {
@@ -107,11 +107,12 @@ export const useProfileStore = defineStore('profile', () => {
   // ------------------------------------------------------------ 保存(防抖)
 
   function persistActiveNow(): Promise<void> {
-    if (!activeProfileId.value) return Promise.resolve();
+    const profileId = activeProfileId.value;
+    if (!profileId || suppressSave) return inflightSave ?? Promise.resolve();
     const snapshot = snapshotCurrent();
 
     if (scope.value === 'local') {
-      const entry = localTable?.profiles.find((item) => item.id === activeProfileId.value);
+      const entry = localTable?.profiles.find((item) => item.id === profileId);
       if (entry) {
         entry.data = snapshot;
         entry.updatedAt = new Date().toISOString();
@@ -124,13 +125,16 @@ export const useProfileStore = defineStore('profile', () => {
 
     saveState.value = 'saving';
     const job = (inflightSave ?? Promise.resolve()).then(async () => {
-      await apiUpdate(activeProfileId.value as string, { data: snapshot });
-      saveState.value = 'saved';
-      lastSavedAt.value = new Date().toISOString();
-      const meta = profiles.value.find((item) => item.id === activeProfileId.value);
-      if (meta) meta.updatedAt = new Date().toISOString();
+      // 排队期间可能已切换档案，快照必须写回生成它时的档案。
+      const updated = await apiUpdate(profileId, { data: snapshot });
+      const meta = profiles.value.find((item) => item.id === profileId);
+      if (meta) meta.updatedAt = updated.updatedAt;
+      if (activeProfileId.value === profileId) {
+        saveState.value = 'saved';
+        lastSavedAt.value = updated.updatedAt;
+      }
     }).catch(() => {
-      saveState.value = 'error';
+      if (activeProfileId.value === profileId) saveState.value = 'error';
     }).finally(() => {
       if (inflightSave === job) inflightSave = null;
     });
@@ -138,23 +142,24 @@ export const useProfileStore = defineStore('profile', () => {
     return job;
   }
 
+  function cancelScheduledSave() {
+    if (debounceTimer !== null) clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+
   function schedulePersist() {
     if (suppressSave || !activeProfileId.value) return;
     saveState.value = 'saving';
-    if (debounceTimer) clearTimeout(debounceTimer);
+    cancelScheduledSave();
     debounceTimer = setTimeout(() => {
       debounceTimer = null;
       persistActiveNow();
     }, SAVE_DEBOUNCE_MS);
   }
 
-  async function flushSave(): Promise<void> {
-    if (debounceTimer) {
-      clearTimeout(debounceTimer);
-      debounceTimer = null;
-    }
-    await (inflightSave ?? Promise.resolve());
-    await persistActiveNow();
+  function flushSave(): Promise<void> {
+    cancelScheduledSave();
+    return persistActiveNow();
   }
 
   // ------------------------------------------------------------ 初始化
@@ -208,6 +213,11 @@ export const useProfileStore = defineStore('profile', () => {
   }
 
   async function initCloud() {
+    // 详情成功载入前，编辑器中的本机内容没有对应的云端保存目标。
+    cancelScheduledSave();
+    activeProfileId.value = null;
+    saveState.value = 'idle';
+
     let metas: ProfileMeta[];
     try {
       metas = await apiList();
@@ -233,26 +243,28 @@ export const useProfileStore = defineStore('profile', () => {
     profiles.value = metas;
     const remembered = localStorage.getItem(LS_CLOUD_ACTIVE);
     const active = (metas.some((item) => item.id === remembered) ? remembered : null) ?? metas[0].id;
-    activeProfileId.value = active;
-    localStorage.setItem(LS_CLOUD_ACTIVE, active);
 
     suppressSave = true;
     try {
       const detail = await apiFetch(active);
       resumeStore.applyProfile(detail.data);
+      activeProfileId.value = active;
+      localStorage.setItem(LS_CLOUD_ACTIVE, active);
     } catch (error) {
       console.error('载入云端档案失败', error);
-      message.warning('云端档案载入失败,当前显示本机内容');
+      saveState.value = 'error';
+      message.warning('云端档案载入失败，当前显示本机内容。可先另存为新档案，或重新选择档案重试。');
     } finally {
-      setTimeout(() => { suppressSave = false; }, 100);
+      await nextTick();
+      suppressSave = false;
     }
   }
 
   // ------------------------------------------------------------ 档案操作
 
   async function switchProfile(id: string): Promise<void> {
-    if (id === activeProfileId.value) return;
     await ensureReady();
+    if (id === activeProfileId.value) return;
     await flushSave();
     loading.value = true;
     suppressSave = true;
@@ -281,7 +293,8 @@ export const useProfileStore = defineStore('profile', () => {
       console.error(error);
       message.error((error as Error).message || '档案切换失败');
     } finally {
-      setTimeout(() => { suppressSave = false; }, 100);
+      await nextTick();
+      suppressSave = false;
       loading.value = false;
     }
   }
